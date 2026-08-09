@@ -12,7 +12,7 @@ function AuthLayout({ children, mode, onModeChange }) {
             <div className="absolute -right-16 -top-16 h-48 w-48 rounded-full border border-teal-300/20" />
             <div className="absolute right-10 top-28 h-20 w-20 rounded-full bg-teal-400/10 blur-xl" />
             <p className="text-sm font-semibold uppercase tracking-[0.18em] text-teal-300">
-              CareerPlacement
+              CampusPlacement
             </p>
             <h1 className="mt-8 max-w-md text-5xl font-semibold leading-tight text-white">
               Start your placement journey with a simple account.
@@ -35,7 +35,7 @@ function AuthLayout({ children, mode, onModeChange }) {
             <div className="mb-8 flex items-center justify-between gap-4">
               <div>
                 <p className="text-sm font-semibold uppercase tracking-[0.16em] text-teal-700">
-                  CareerPlacement
+                  CampusPlacement
                 </p>
                 <h2 className="mt-2 text-3xl font-semibold text-slate-950">
                   {isLogin ? 'Welcome back' : 'Create account'}

@@ -73,7 +73,7 @@ const offerCount = applications.filter(app =>
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4">
             <div>
               <p className="text-sm font-semibold uppercase tracking-[0.18em] text-teal-400">
-                CareerPlacement
+                CampusPlacement
               </p>
               <h1 className="mt-2 text-4xl font-bold text-white">Dashboard</h1>
             </div>
