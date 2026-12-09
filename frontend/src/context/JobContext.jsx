@@ -1,6 +1,8 @@
+/* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, useEffect } from 'react'
 import { Outlet } from 'react-router-dom'
 
+const API_URL = import.meta.env.VITE_API_URL || '/api'
 const JobContext = createContext()
 
 export const useJobs = () => {
@@ -19,7 +21,7 @@ export function JobLayout() {
     const fetchJobs = async () => {
       setLoading(true)
       try {
-        const response = await fetch(`${import.meta.env.VITE_API_URL}/jobs`)
+        const response = await fetch(`${API_URL}/jobs`)
         const data = await response.json()
         
         if (response.ok) {

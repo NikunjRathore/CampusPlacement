@@ -23,29 +23,21 @@ import StatsPage from './pages/StatsPage'
 import { MockInterviewPage } from './pages/MockInterviewPage'
 
 
+function ProtectedRoute({ children }) {
+  const { token } = useAuth()
+  if (!token) return <Navigate to="/login" replace />
+  return children
+}
+
+function AdminRoute({ children }) {
+  const { token, user } = useAuth()
+  if (!token) return <Navigate to="/login" replace />
+  if (user?.role !== 'admin') return <Navigate to="/user/dashboard" replace />
+  return children
+}
+
 function AppRoutes() {
   const { token } = useAuth()
-  // Simple route guard for authenticated users
-  const ProtectedRoute = ({ children }) => {
-    if (!token) return <Navigate to="/login" replace />
-    return children
-  }
-
-  // Admin guard: checks user role from localStorage (keeps it simple)
-  const AdminRoute = ({ children }) => {
-    
-    const saved = localStorage.getItem('user')
-    let user = null
-    try {
-      user = saved ? JSON.parse(saved) : null
-    } catch (e) {
-      user = null
-    }
-
-    if (!token) return <Navigate to="/login" replace />
-    if (user.role !== 'admin') return <Navigate to="/user/dashboard" replace />
-    return children
-  }
 
   return (
     <Routes>

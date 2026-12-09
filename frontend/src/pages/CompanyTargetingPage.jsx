@@ -1,66 +1,80 @@
-import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { useContext } from 'react';
-import { AuthContext } from '../context/AuthContext';
+import { useCallback, useContext, useEffect, useState } from 'react'
+import axios from 'axios'
+import { AuthContext } from '../context/AuthContext'
+
+const API_URL = import.meta.env.VITE_API_URL || '/api'
 
 const CompanyTargetingPage = () => {
-  const { user, token } = useContext(AuthContext);
-  const [companies, setCompanies] = useState([]);
-  const [targetedCompanies, setTargetedCompanies] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('recommended'); // recommended, all-companies, targeted
+  const { token } = useContext(AuthContext)
+  const [companies, setCompanies] = useState([])
+  const [targetedCompanies, setTargetedCompanies] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [activeTab, setActiveTab] = useState('recommended')
+  const [statusError, setStatusError] = useState('')
 
-  const API_URL = import.meta.env.VITE_API_URL;
+  const fetchCompanyData = useCallback(async () => {
+    if (!token) return
+    setStatusError('')
+    try {
+      const headers = { Authorization: `Bearer ${token}` }
+      const [recRes, targetedRes] = await Promise.allSettled([
+        axios.get(`${API_URL}/company-data/recommended`, { headers }),
+        axios.get(`${API_URL}/company-data/targets`, { headers }),
+      ])
+
+      if (recRes.status === 'fulfilled' && Array.isArray(recRes.value.data)) {
+        setCompanies(recRes.value.data)
+      }
+      if (targetedRes.status === 'fulfilled' && Array.isArray(targetedRes.value.data)) {
+        setTargetedCompanies(targetedRes.value.data)
+      }
+    } catch {
+      setStatusError('Unable to load company targeting data.')
+    } finally {
+      setLoading(false)
+    }
+  }, [token])
 
   useEffect(() => {
-    fetchCompanyData();
-  }, []);
-
-  const fetchCompanyData = async () => {
-    try {
-      const response= await axios.get(`${API_URL}/company`);
-      setCompanies(response.data);
-      const targeted= await axios.get(`${API_URL}/company/:id/targets`);
-      setTargetedCompanies(targeted.data);
-    } catch (error) {
-      console.error('Error fetching company data:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+    const timer = setTimeout(() => {
+      void fetchCompanyData()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [fetchCompanyData])
 
   const handleAddTarget = async (companyId) => {
+    setStatusError('')
     try {
       await axios.post(
         `${API_URL}/company-data/targets`,
         { company_id: companyId },
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      fetchCompanyData();
-    } catch (error) {
-      alert('Error adding to targets: ' + error.response?.data?.message);
+        { headers: { Authorization: `Bearer ${token}` } },
+      )
+      fetchCompanyData()
+    } catch (err) {
+      setStatusError(err.response?.data?.message || 'Error adding company to targets')
     }
-  };
+  }
 
   const handleRemoveTarget = async (companyId) => {
+    setStatusError('')
     try {
-      await axios.delete(
-        `${API_URL}/company/targets/${companyId}`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      fetchCompanyData();
-    } catch (error) {
-      alert('Error removing from targets');
+      await axios.delete(`${API_URL}/company-data/targets/${companyId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      fetchCompanyData()
+    } catch {
+      setStatusError('Error removing company from targets')
     }
-  };
+  }
 
   const isTargeted = (companyId) => {
-    return targetedCompanies.some(tc => tc.company._id === companyId || tc.company === companyId);
-  };
+    return targetedCompanies.some((tc) => (tc.company?._id || tc.company || tc._id) === companyId)
+  }
 
   const CompanyCard = ({ data }) => {
-    const company = data.company;
-    const isTarget = isTargeted(company._id);
+    const company = data.company || data
+    const isTarget = isTargeted(company._id)
 
     return (
       <div className="bg-slate-800/50 border border-slate-700 rounded-xl p-6 hover:border-teal-500/50 transition">
@@ -136,7 +150,12 @@ const CompanyTargetingPage = () => {
   return (
     <div className="min-h-screen bg-linear-to-br from-slate-900 to-slate-800 p-8">
       <div className="max-w-6xl mx-auto">
-        <h1 className="text-4xl font-bold text-white mb-8">Company Targeting</h1>
+        <h1 className="text-4xl font-bold text-white mb-6">Company Targeting</h1>
+        {statusError && (
+          <div className="mb-6 rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">
+            {statusError}
+          </div>
+        )}
 
         {/* Tabs */}
         <div className="flex gap-4 mb-8">

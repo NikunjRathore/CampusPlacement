@@ -1,258 +1,410 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
-import axios from 'axios';
-import { AuthContext } from '../context/AuthContext';
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  GitCommitHorizontal,
+  Loader2,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react'
+import WorkspaceShell from '../components/WorkspaceShell'
+import { useAuth } from '../context/AuthContext'
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_URL = import.meta.env.VITE_API_URL || '/api'
 
-const ApplicationTrackerPage = () => {
-  const { token } = useContext(AuthContext);
-  const [applications, setApplications] = useState([]);
-  const [stats, setStats] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [selectedApp, setSelectedApp] = useState(null);
+const STATUS_LABELS = {
+  applied: 'Applied',
+  screening: 'Screening',
+  round1: 'Round 1',
+  round2: 'Round 2',
+  round3: 'Round 3',
+  interview: 'Final Interview',
+  waitlist: 'Waitlisted',
+  selected: 'Selected',
+  rejected: 'Rejected',
+}
 
-  const statusColors = {
-    applied: 'bg-blue-500/20 text-blue-300 border-blue-500/50',
-    screening: 'bg-purple-500/20 text-purple-300 border-purple-500/50',
-    selected: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50',
-    rejected: 'bg-red-500/20 text-red-300 border-red-500/50',
-  };
+const STATUS_TONE = {
+  applied: 'text-sky-300 border-sky-500/30 bg-sky-500/10',
+  screening: 'text-indigo-300 border-indigo-500/30 bg-indigo-500/10',
+  round1: 'text-amber-300 border-amber-500/30 bg-amber-500/10',
+  round2: 'text-amber-300 border-amber-500/30 bg-amber-500/10',
+  round3: 'text-orange-300 border-orange-500/30 bg-orange-500/10',
+  interview: 'text-teal-300 border-teal-500/30 bg-teal-500/10',
+  waitlist: 'text-purple-300 border-purple-500/30 bg-purple-500/10',
+  selected: 'text-emerald-300 border-emerald-500/30 bg-emerald-500/10',
+  rejected: 'text-rose-300 border-rose-500/30 bg-rose-500/10',
+}
 
-  const fetchApplications = useCallback(async () => {
+export default function ApplicationTrackerPage() {
+  const { token } = useAuth()
+  const [applications, setApplications] = useState([])
+  const [stats, setStats] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [conflictBanner, setConflictBanner] = useState('')
+  const [busyId, setBusyId] = useState(null)
+  const [expandedHistory, setExpandedHistory] = useState(() => new Set())
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null)
+  const [reasonDrafts, setReasonDrafts] = useState({})
+
+  const loadData = useCallback(async () => {
+    if (!token) return
+    setError('')
     try {
-      const res = await axios.get(`${API_URL}/applications`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setApplications(res.data);
-    } catch (error) {
-      console.error('Error fetching applications:', error);
+      const headers = { Authorization: `Bearer ${token}` }
+      const [appsRes, statsRes] = await Promise.all([
+        fetch(`${API_URL}/applications`, { headers }),
+        fetch(`${API_URL}/applications/stats`, { headers }),
+      ])
+
+      if (!appsRes.ok) {
+        const d = await appsRes.json().catch(() => ({}))
+        throw new Error(d.message || 'Failed to load applications')
+      }
+
+      const appsData = await appsRes.json()
+      setApplications(Array.isArray(appsData) ? appsData : [])
+
+      if (statsRes.ok) {
+        setStats(await statsRes.json())
+      }
+    } catch (err) {
+      setError(err.message || 'Unable to fetch application tracker')
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  }, [token]);
+  }, [token])
 
-  const fetchStats = useCallback(async () => {
-    try {
-      const res = await axios.get(`${API_URL}/applications/stats`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setStats(res.data);
-    } catch (error) {
-      console.error('Error fetching stats:', error);
-    }
-  }, [token]);
-
-  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    fetchApplications();
-    fetchStats();
-  }, [fetchApplications, fetchStats]);
-  /* eslint-enable react-hooks/set-state-in-effect */
+    const timer = setTimeout(() => {
+      void loadData()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [loadData])
 
+  const handleLiveEvent = useCallback(
+    (eventType) => {
+      if (eventType === 'application:updated') {
+        loadData()
+      }
+    },
+    [loadData],
+  )
+
+  const handleTransition = async (app, nextStatus) => {
+    setBusyId(app._id)
+    setConflictBanner('')
+    setError('')
+
+    try {
+      const reason = (reasonDrafts[app._id] || '').trim() || undefined
+      const res = await fetch(`${API_URL}/applications/${app._id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          status: nextStatus,
+          expected_version: app.version || 1,
+          ...(reason ? { reason } : {}),
+        }),
+      })
+
+      const data = await res.json().catch(() => ({}))
+
+      if (res.status === 409) {
+        setConflictBanner(
+          data.message ||
+            'Another update modified this application while you were viewing it. Click Refresh to sync the latest version.',
+        )
+        return
+      }
+
+      if (!res.ok) {
+        setError(data.message || 'Could not transition application status')
+        return
+      }
+
+      setReasonDrafts((prev) => ({ ...prev, [app._id]: '' }))
+      await loadData()
+    } catch {
+      setError('Network error while updating application status')
+    } finally {
+      setBusyId(null)
+    }
+  }
 
   const handleDelete = async (appId) => {
-    if (confirm('Are you sure you want to delete this application?')) {
-      try {
-        await axios.delete(`${API_URL}/applications/${appId}`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        fetchApplications();
-        fetchStats();
-      } catch {
-        alert('Error deleting application');
-      }
-    }
-  };
-
- const handleStatus = async (app, roundChange = 0, isRejected = false) => {
-  let newStatus;
-
-  const currentRound = app.current_round;
-  const newRoundIdx = currentRound + roundChange;
-  const totalRounds = app.job?.rounds?.length || 0;
-
-  if (isRejected) {
-    if (!confirm("Are you sure you want to reject this application?")) return;
-    newStatus = "rejected";
-  } else if (newRoundIdx === -1) {
-    newStatus = "applied";
-  } else if (newRoundIdx >= totalRounds-1) {
-    newStatus = "selected";
-  } else {
-    newStatus = "screening";
-  }
-
-  try {
-    await axios.put(
-      `${API_URL}/applications/${app._id}`,
-      {
-        status: newStatus,
-        current_round: newRoundIdx,
-      },
-      {
+    setBusyId(appId)
+    setError('')
+    try {
+      const res = await fetch(`${API_URL}/applications/${appId}`, {
+        method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
+      })
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}))
+        throw new Error(d.message || 'Failed to withdraw application')
       }
-    );
-
-    fetchApplications();
-    fetchStats();
-  } catch (error) {
-    alert("Error updating application");
+      setConfirmDeleteId(null)
+      await loadData()
+    } catch (err) {
+      setError(err.message || 'Unable to delete application')
+    } finally {
+      setBusyId(null)
+    }
   }
-};
 
-  const allRounds = [
-    ...(selectedApp?.rounds_completed || []).map(round => ({
-      name: round,
-      status: "completed"
-    })),
-    ...(selectedApp?.rounds_pending || []).map(round => ({
-      name: round,
-      status: "pending"
-    }))
-  ];
-
-
-  if (loading) return <div className="text-white text-center py-10">Loading...</div>;
+  const toggleHistory = (appId) => {
+    setExpandedHistory((prev) => {
+      const next = new Set(prev)
+      if (next.has(appId)) next.delete(appId)
+      else next.add(appId)
+      return next
+    })
+  }
 
   return (
-    <div className="min-h-screen bg-linear-to-br from-slate-900 to-slate-800 p-8">
-      <div className="max-w-6xl mx-auto">
-        <h1 className="text-4xl font-bold text-white mb-8">Application Tracker</h1>
+    <WorkspaceShell
+      title="Application Tracker"
+      subtitle="State-machine recruitment pipeline with optimistic version locking and audit history"
+      onLiveEvent={handleLiveEvent}
+      actions={
+        <button
+          type="button"
+          onClick={() => {
+            setConflictBanner('')
+            loadData()
+          }}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Sync</span>
+        </button>
+      }
+    >
+      <div className="space-y-6">
+        {/* Aggregation KPI Strip */}
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+            <p className="text-xs font-medium text-slate-400">Total Applications</p>
+            <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-white">
+              {stats?.total_applications ?? applications.length}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+            <p className="text-xs font-medium text-slate-400">In Progress</p>
+            <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-teal-300">
+              {stats?.in_progress_count ?? 0}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+            <p className="text-xs font-medium text-slate-400">Selected</p>
+            <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-emerald-300">
+              {stats?.selected_count ?? 0}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+            <p className="text-xs font-medium text-slate-400">Rejected</p>
+            <p className="mt-2 text-2xl font-bold font-mono tabular-nums text-rose-300">
+              {stats?.rejected_count ?? 0}
+            </p>
+          </div>
+        </section>
 
-        {/* Stats Cards */}
-        {stats && (
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-            <div className="bg-slate-800/50 border border-slate-700 rounded-xl p-6">
-              <p className="text-slate-400 text-sm">Total Applications</p>
-              <p className="text-3xl font-bold text-teal-400">{stats.total_applications}</p>
+        {conflictBanner && (
+          <div className="rounded-xl border border-amber-700/60 bg-amber-950/40 px-4 py-3 text-sm text-amber-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{conflictBanner}</span>
             </div>
-            <div className="bg-slate-800/50 border border-slate-700 rounded-xl p-6">
-              <p className="text-slate-400 text-sm">Shortlisted</p>
-              <p className="text-3xl font-bold text-blue-400">
-                {Object.values(stats.by_status || {}).reduce((a, b) => a + b, 0) - stats.rejected_count}
-              </p>
-            </div>
-            <div className="bg-slate-800/50 border border-slate-700 rounded-xl p-6">
-              <p className="text-slate-400 text-sm">Selected</p>
-              <p className="text-3xl font-bold text-green-400">{stats.selected_count}</p>
-            </div>
-            <div className="bg-slate-800/50 border border-slate-700 rounded-xl p-6">
-              <p className="text-slate-400 text-sm">Rejected</p>
-              <p className="text-3xl font-bold text-red-400">{stats.rejected_count}</p>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setConflictBanner('')
+                loadData()
+              }}
+              className="px-3 py-1 rounded-lg bg-amber-400 text-slate-950 text-xs font-semibold hover:bg-amber-300"
+            >
+              Refresh Latest Version
+            </button>
           </div>
         )}
 
-        {/* Applications List */}
-        <div className="space-y-4">
-          {applications.length === 0 ? (
-            <div className="bg-slate-800/50 border border-slate-700 rounded-xl p-8 text-center">
-              <p className="text-slate-400">No applications yet. Apply to jobs to start tracking!</p>
-            </div>
-          ) : (
-            applications.map(app => (
-              <div
-                key={app._id}
-                className="bg-slate-800/50 border border-slate-700 rounded-xl p-6 hover:border-teal-500/50 transition cursor-pointer"
-                onClick={() => setSelectedApp(selectedApp?._id === app._id ? null : app)}
-              >
-                <div className="flex justify-between items-start">
-                  <div className="flex-1">
-                    <h3 className="text-xl font-bold text-white">{app.job?.role}</h3>
-                    <p className="text-slate-400">{app.job?.company?.name || 'Unknown Company'}</p>
-                    <p className="text-sm text-slate-500">Applied: {new Date(app.applied_date).toLocaleDateString()}</p>
-                  </div>
-                  <span className={`px-4 py-2 rounded-full border text-sm font-semibold ${statusColors[app.status]}`}>
-                    {app.status.toUpperCase()}
-                  </span>
-                </div>
+        {error && (
+          <div className="rounded-xl border border-rose-800/60 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">
+            {error}
+          </div>
+        )}
 
-                {/* Rounds visual */}
-                <div className="mt-4 flex flex-wrap items-center gap-2">
-                  
-                  {/* Decrease button */}
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleStatus(app, -1);
-                    }}
-                    disabled={app.current_round < 0}
-                    className="px-3 py-1 rounded-full bg-slate-800 text-white border border-slate-600 hover:bg-slate-700 disabled:opacity-40"
-                  >
-                    ⬅ 
-                  </button>
+        {loading ? (
+          <div className="space-y-3">
+            {[1, 2].map((i) => (
+              <div key={i} className="h-44 rounded-xl border border-slate-800 bg-slate-900/50 animate-pulse" />
+            ))}
+          </div>
+        ) : applications.length === 0 ? (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-10 text-center">
+            <h3 className="text-base font-semibold text-white">No active applications yet</h3>
+            <p className="text-sm text-slate-400 mt-1">
+              Apply to eligible openings from the Jobs directory to track rounds and audit transitions.
+            </p>
+            <Link
+              to="/user/jobs"
+              className="inline-block mt-4 px-4 py-2 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-sm font-semibold"
+            >
+              Browse Job Openings
+            </Link>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {applications.map((app) => {
+              const allowed = Array.isArray(app.allowed_transitions) ? app.allowed_transitions : []
+              const historyOpen = expandedHistory.has(app._id)
+              const history = Array.isArray(app.status_history) ? app.status_history : []
+              const toneClass = STATUS_TONE[app.status] || 'text-slate-300 border-slate-700 bg-slate-800'
 
-                  {/* Rounds */}
-                  {(app.job?.rounds || []).map((round, idx) => {
-                    const passed = idx <= app.current_round;
+              return (
+                <article
+                  key={app._id}
+                  className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-4"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h3 className="text-base font-semibold text-white">
+                          {app.job?.company?.name || 'Company'} — {app.job?.role || 'Role'}
+                        </h3>
+                        <span className={`px-2.5 py-0.5 rounded-md border text-xs font-medium ${toneClass}`}>
+                          {STATUS_LABELS[app.status] || app.status}
+                        </span>
+                        <span className="text-xs font-mono tabular-nums text-slate-500">
+                          v{app.version || 1}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-400 mt-1">
+                        Applied {app.applied_date ? new Date(app.applied_date).toLocaleDateString() : '—'}
+                        {app.job?.ctc ? ` · ${app.job.ctc} LPA` : ''}
+                      </p>
+                    </div>
 
-                    return (
-                      <button
-                        key={idx}
-                        className={`px-3 py-1 rounded-full text-sm font-medium transition-all duration-200 ${
-                          passed
-                            ? "bg-emerald-500 text-white"
-                            : idx === app.current_round
-                            ? "bg-yellow-500 text-black"
-                            : "bg-slate-700 text-slate-400"
-                        } border ${
-                          passed ? "border-emerald-600" : "border-slate-700"
-                        }`}
-                      >
-                        {round}
-                      </button>
-                    );
-                  })}
-
-                  {/* Increase button */}
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleStatus(app, 1);
-                    }}
-                    disabled={app.current_round >= (app.job?.rounds?.length -1)}
-                    className="px-3 py-1 rounded-full bg-teal-600 text-white border border-teal-500 hover:bg-teal-500 disabled:opacity-40"
-                  >
-                    ➡
-                  </button>
-                </div>
-
-                {selectedApp?._id === app._id && (
-                  <div
-                    className="mt-6 pt-6 border-t border-slate-700 space-y-4"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-
-                    <div className='flex gap-2'>
-                      {selectedApp.status!=='selected' && selectedApp.status !== 'rejected' && (
-                        <>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {confirmDeleteId === app._id ? (
+                        <div className="flex items-center gap-2">
                           <button
-                            onClick={() => handleStatus(app,null,true)}
-                            className="w-full bg-red-800 hover:bg-red-700 text-white font-bold py-2 rounded-lg transition"
-                          >
-                            Rejected
-                          </button>
-                          <button
+                            type="button"
+                            disabled={busyId === app._id}
                             onClick={() => handleDelete(app._id)}
-                            className="w-full bg-red-600 hover:bg-red-500 text-white font-bold py-2 rounded-lg transition"
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white"
                           >
-                            Delete Application
+                            Confirm Withdraw
                           </button>
-                        </>
-            
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-300 hover:text-white"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(app._id)}
+                          className="p-2 rounded-lg border border-slate-800 text-slate-400 hover:text-rose-300 hover:border-rose-800/60"
+                          aria-label="Withdraw application"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       )}
-
                     </div>
                   </div>
-                )}
-              </div>
-            ))
-          )}
-        </div>
-      </div>
-    </div>
-  );
-};
 
-export default ApplicationTrackerPage;
+                  {/* FSM Transition Controls */}
+                  {allowed.length > 0 ? (
+                    <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                        <input
+                          type="text"
+                          value={reasonDrafts[app._id] || ''}
+                          onChange={(e) =>
+                            setReasonDrafts((prev) => ({ ...prev, [app._id]: e.target.value }))
+                          }
+                          placeholder="Optional audit note (e.g., Cleared coding test with 2/2 AC)"
+                          className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-teal-500"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          {allowed.map((nextState) => (
+                            <button
+                              key={nextState}
+                              type="button"
+                              disabled={busyId === app._id}
+                              onClick={() => handleTransition(app, nextState)}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors inline-flex items-center gap-1.5 disabled:opacity-60 ${
+                                nextState === 'rejected'
+                                  ? 'border-rose-800/60 bg-rose-950/40 text-rose-200 hover:bg-rose-900/60'
+                                  : nextState === 'selected'
+                                    ? 'border-emerald-700/60 bg-emerald-950/50 text-emerald-200 hover:bg-emerald-900/60'
+                                    : 'border-slate-700 bg-slate-800 text-slate-100 hover:border-teal-500/60 hover:text-teal-200'
+                              }`}
+                            >
+                              {busyId === app._id && <Loader2 className="w-3 h-3 animate-spin" />}
+                              <span>Move to {STATUS_LABELS[nextState] || nextState}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-500 pt-2 border-t border-slate-800/80">
+                      Terminal stage reached. No further state transitions allowed.
+                    </p>
+                  )}
+
+                  {/* Audit Trail Drawer */}
+                  <div className="pt-2 border-t border-slate-800/80">
+                    <button
+                      type="button"
+                      onClick={() => toggleHistory(app._id)}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-slate-200"
+                    >
+                      <GitCommitHorizontal className="w-4 h-4" />
+                      <span>Audit Trail ({history.length})</span>
+                      {historyOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    </button>
+
+                    {historyOpen && (
+                      <ol className="mt-3 space-y-2 border-l border-slate-800 pl-4">
+                        {history.map((entry, idx) => (
+                          <li key={idx} className="text-xs">
+                            <div className="flex flex-wrap items-center gap-2 text-slate-200">
+                              <span className="font-medium">
+                                {entry.from ? `${STATUS_LABELS[entry.from] || entry.from} -> ` : ''}
+                                {STATUS_LABELS[entry.to] || entry.to}
+                              </span>
+                              <span className="text-slate-500">({entry.changed_by_role || 'student'})</span>
+                              <span className="inline-flex items-center gap-1 text-slate-500 font-mono tabular-nums">
+                                <Clock className="w-3 h-3" />
+                                {entry.timestamp ? new Date(entry.timestamp).toLocaleString() : '—'}
+                              </span>
+                            </div>
+                            {entry.reason && <p className="text-slate-400 mt-0.5">{entry.reason}</p>}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </WorkspaceShell>
+  )
+}

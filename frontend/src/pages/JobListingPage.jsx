@@ -1,100 +1,407 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { useJobs } from '../context/JobContext'
+import { useCallback, useEffect, useState } from 'react'
+import { Briefcase, Calendar, CheckCircle2, Filter, Loader2, MapPin, Search, ShieldAlert } from 'lucide-react'
+import WorkspaceShell from '../components/WorkspaceShell'
 import { useAuth } from '../context/AuthContext'
-import { createApplication } from '../api/applicationApi'
 
-function JobListingPage() {
-  const navigate = useNavigate()
-  const { jobs } = useJobs()
-  const [filter, setFilter] = useState({ dept: '', minCgpa: '' })
+const API_URL = import.meta.env.VITE_API_URL || '/api'
 
-  const filteredJobs = jobs.filter((job) => {
-    const matchDept = filter.dept === '' || job.dept.find((dept) => dept === filter.dept)
-    const matchCgpa = filter.minCgpa === '' || job.minCgpa <= parseFloat(filter.minCgpa)
-    return matchDept && matchCgpa
-  })
+const DEPARTMENTS = ['', 'CSE', 'IT', 'ECE', 'EEE', 'MECH', 'CIVIL']
+const OFFER_TYPES = ['', 'Full Time', 'Internship', 'Intern + PPO', 'FTE']
 
-  const { token } = useAuth()
+export default function JobListingPage() {
+  const { user, token } = useAuth()
+
+  const [jobs, setJobs] = useState([])
+  const [totalCount, setTotalCount] = useState(0)
+  const [nextCursor, setNextCursor] = useState(null)
+  const [hasMore, setHasMore] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [error, setError] = useState('')
+
+  // Server-side filter controls
+  const [search, setSearch] = useState('')
+  const [dept, setDept] = useState('')
+  const [offerType, setOfferType] = useState('')
+  const [eligibleOnly, setEligibleOnly] = useState(false)
+  const [appliedJobIds, setAppliedJobIds] = useState(() => new Set())
+  const [applyingId, setApplyingId] = useState(null)
+  const [actionBanner, setActionBanner] = useState(null)
+
+  const buildQueryString = useCallback(
+    (cursorValue = null) => {
+      const params = new URLSearchParams({
+        paginated: 'true',
+        limit: '10',
+      })
+      if (search.trim()) params.set('search', search.trim())
+      if (dept) params.set('dept', dept)
+      if (offerType) params.set('offerType', offerType)
+      if (eligibleOnly) params.set('eligibleOnly', 'true')
+      if (cursorValue) params.set('cursor', cursorValue)
+      return params.toString()
+    },
+    [search, dept, offerType, eligibleOnly],
+  )
+
+  const fetchJobs = useCallback(
+    async ({ cursorValue = null, append = false } = {}) => {
+      if (append) {
+        setLoadingMore(true)
+      } else {
+        setLoading(true)
+      }
+      setError('')
+
+      try {
+        const headers = token ? { Authorization: `Bearer ${token}` } : {}
+        const res = await fetch(`${API_URL}/jobs?${buildQueryString(cursorValue)}`, { headers })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          throw new Error(data.message || 'Unable to load job openings')
+        }
+
+        const items = Array.isArray(data.items) ? data.items : Array.isArray(data) ? data : []
+        setJobs((prev) => (append ? [...prev, ...items] : items))
+        setNextCursor(data.nextCursor || null)
+        setHasMore(Boolean(data.hasMore))
+        setTotalCount(typeof data.totalCount === 'number' ? data.totalCount : items.length)
+      } catch (err) {
+        setError(err.message || 'Failed to load job openings')
+      } finally {
+        setLoading(false)
+        setLoadingMore(false)
+      }
+    },
+    [buildQueryString, token],
+  )
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchJobs({ cursorValue: null, append: false })
+    }, 200)
+    return () => clearTimeout(timer)
+  }, [fetchJobs])
+
+  useEffect(() => {
+    if (!token) return undefined
+    let active = true
+    const loadExistingApplications = async () => {
+      try {
+        const res = await fetch(`${API_URL}/applications`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (!res.ok) return
+        const apps = await res.json()
+        if (active && Array.isArray(apps)) {
+          setAppliedJobIds(new Set(apps.map((a) => String(a.job?._id || a.job))))
+        }
+      } catch {
+        // Non-blocking
+      }
+    }
+    loadExistingApplications()
+    return () => {
+      active = false
+    }
+  }, [token])
+
+  const handleApply = async (job) => {
+    if (!token) return
+    setApplyingId(job._id)
+    setActionBanner(null)
+
+    try {
+      const res = await fetch(`${API_URL}/applications`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ job_id: job._id }),
+      })
+      const data = await res.json().catch(() => ({}))
+
+      if (res.status === 201) {
+        setAppliedJobIds((prev) => new Set(prev).add(String(job._id)))
+        setActionBanner({
+          tone: 'success',
+          text: `Applied to ${job.company?.name || 'Company'} — ${job.role}. Track progress in Applications.`,
+        })
+      } else if (res.status === 409) {
+        setAppliedJobIds((prev) => new Set(prev).add(String(job._id)))
+        setActionBanner({
+          tone: 'info',
+          text: data.message || 'You have already applied for this role.',
+        })
+      } else if (res.status === 403) {
+        setActionBanner({
+          tone: 'error',
+          text: data.message || 'Your academic profile does not meet the eligibility criteria for this role.',
+        })
+      } else {
+        setActionBanner({
+          tone: 'error',
+          text: data.message || 'Failed to submit application.',
+        })
+      }
+    } catch {
+      setActionBanner({
+        tone: 'error',
+        text: 'Network error while submitting application.',
+      })
+    } finally {
+      setApplyingId(null)
+    }
+  }
+
+  const handleLiveEvent = useCallback(
+    (eventType) => {
+      if (eventType === 'job:published') {
+        fetchJobs({ cursorValue: null, append: false })
+      }
+    },
+    [fetchJobs],
+  )
 
   return (
-    <div className="min-h-screen bg-slate-900 text-white p-6">
-      <header className="max-w-6xl mx-auto flex justify-between items-center mb-10">
-        <button onClick={() => navigate('/user/dashboard')} className="text-teal-400 font-semibold hover:underline">
-          &larr; Back to Dashboard
-        </button>
-        <h1 className="text-3xl font-bold">Upcoming Companies</h1>
-        <div className="w-20"></div> {/* Spacer */}
-      </header>
+    <WorkspaceShell
+      title="Job Openings"
+      subtitle="Server-indexed campus drives with academic eligibility filtering and cursor pagination"
+      onLiveEvent={handleLiveEvent}
+    >
+      <div className="space-y-6">
+        {/* Filter Bar */}
+        <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+            <div className="md:col-span-5 relative">
+              <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search role, location, or description..."
+                className="w-full pl-9 pr-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-teal-500"
+              />
+            </div>
 
-      <main className="max-w-6xl mx-auto">
-        {/* Filters */}
-        <section className="grid gap-4 sm:grid-cols-3 mb-8 bg-slate-800/50 p-6 rounded-xl border border-slate-700">
-          <div>
-            <label className="block text-xs font-semibold uppercase text-slate-400 mb-2">Department</label>
-            <select 
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 focus:ring-2 focus:ring-teal-500 outline-none"
-              value={filter.dept}
-              onChange={(e) => setFilter({ ...filter, dept: e.target.value })}
-            >
-              <option value="">All Departments</option>
-              <option value="CSE">Computer Science</option>
-              <option value="ECE">ECE</option>
-              <option value="EE">Electrical</option>
-              <option value="MECH">Mechanical</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold uppercase text-slate-400 mb-2">Min Required CGPA</label>
-            <input 
-              type="number" 
-              step="0.01"
-              placeholder="e.g. 8.00"
-              className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2 focus:ring-2 focus:ring-teal-500 outline-none"
-              value={filter.minCgpa}
-              onChange={(e) => setFilter({ ...filter, minCgpa: e.target.value })}
-            />
-          </div>
-        </section>
+            <div className="md:col-span-2">
+              <select
+                value={dept}
+                onChange={(e) => setDept(e.target.value)}
+                aria-label="Filter by department"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-100 focus:outline-none focus:border-teal-500"
+              >
+                {DEPARTMENTS.map((d) => (
+                  <option key={d || 'all'} value={d}>
+                    {d ? `Dept: ${d}` : 'All Departments'}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        {/* List */}
-        <div className="grid gap-4">
-          {filteredJobs.length > 0 ? (
-            [...filteredJobs].sort((a, b) => new Date(a.date) - new Date(b.date)).map(job => (
-              <div key={job.id} className="bg-slate-800/30 border border-slate-700 p-6 rounded-xl flex flex-wrap justify-between items-center gap-4 hover:border-teal-500/50 transition">
-                <div>
-                  <h3 className="text-xl font-bold text-white">{job.company?.name || 'Unknown Company'}</h3>
-                  <p className="text-teal-400 font-medium">{job.role}</p>
-                  <div className="flex gap-4 mt-2 text-sm text-slate-400">
-                    <span>🏢 {job.dept?.join(', ')}</span>
-                    <span>� Min CGPA: {job.minCgpa}</span>
-                    <span>📅 {job.date}</span>
-                  </div>
-                </div>
-                <button
-                  onClick={async () => {
-                    try {
-                      await createApplication(token, { job_id: job.id })
-                      alert('Application submitted')
-                    } catch (err) {
-                      alert(err.message || 'Failed to apply')
-                    }
-                  }}
-                  className="bg-teal-600 hover:bg-teal-500 px-6 py-2 rounded-lg font-bold transition"
-                >
-                  Apply Now
-                </button>
-              </div>
-            ))
-          ) : (
-            <div className="text-center py-20 text-slate-500">
-              No companies matching your criteria found.
+            <div className="md:col-span-2">
+              <select
+                value={offerType}
+                onChange={(e) => setOfferType(e.target.value)}
+                aria-label="Filter by offer type"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-100 focus:outline-none focus:border-teal-500"
+              >
+                {OFFER_TYPES.map((t) => (
+                  <option key={t || 'all'} value={t}>
+                    {t || 'All Offer Types'}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="md:col-span-3 flex items-center justify-between md:justify-end gap-3">
+              <label className="inline-flex items-center gap-2 text-sm text-slate-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={eligibleOnly}
+                  onChange={(e) => setEligibleOnly(e.target.checked)}
+                  className="rounded border-slate-700 bg-slate-950 text-teal-500 focus:ring-teal-500"
+                />
+                <span>Eligible only</span>
+              </label>
+              <span className="text-xs font-mono tabular-nums text-slate-400">
+                {jobs.length} / {totalCount}
+              </span>
+            </div>
+          </div>
+
+          {eligibleOnly && user && (
+            <div className="mt-3 pt-3 border-t border-slate-800/80 flex flex-wrap items-center gap-4 text-xs text-slate-400">
+              <span className="inline-flex items-center gap-1.5 text-teal-300 font-medium">
+                <Filter className="w-3.5 h-3.5" />
+                Matching your profile:
+              </span>
+              <span>Dept: {user.department || 'Not set'}</span>
+              <span className="font-mono tabular-nums">CGPA: {user.cgpa ?? 'Not set'}</span>
+              <span className="font-mono tabular-nums">Grad Year: {user.gradYear ?? 'Not set'}</span>
             </div>
           )}
-        </div>
-      </main>
-    </div>
+        </section>
+
+        {/* Action Feedback Banner */}
+        {actionBanner && (
+          <div
+            className={`rounded-xl border px-4 py-3 text-sm flex items-start justify-between gap-3 ${
+              actionBanner.tone === 'success'
+                ? 'bg-emerald-950/50 border-emerald-700/50 text-emerald-200'
+                : actionBanner.tone === 'info'
+                  ? 'bg-slate-900 border-slate-700 text-slate-200'
+                  : 'bg-rose-950/50 border-rose-700/50 text-rose-200'
+            }`}
+          >
+            <div className="flex items-start gap-2.5">
+              {actionBanner.tone === 'error' ? (
+                <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
+              )}
+              <span>{actionBanner.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActionBanner(null)}
+              className="text-xs opacity-75 hover:opacity-100"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {error && (
+          <div className="rounded-xl border border-rose-800/60 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">
+            {error}
+          </div>
+        )}
+
+        {/* Job List */}
+        {loading ? (
+          <div className="space-y-3">
+            {[1, 2, 3].map((idx) => (
+              <div
+                key={idx}
+                className="h-36 rounded-xl border border-slate-800 bg-slate-900/50 animate-pulse"
+              />
+            ))}
+          </div>
+        ) : jobs.length === 0 ? (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-10 text-center">
+            <Briefcase className="w-8 h-8 text-slate-600 mx-auto mb-3" />
+            <h3 className="text-base font-semibold text-white">No matching drives found</h3>
+            <p className="text-sm text-slate-400 mt-1">
+              Try widening your department or offer-type filters, or turn off Eligible only.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {jobs.map((job) => {
+              const isApplied = appliedJobIds.has(String(job._id))
+              const locations = Array.isArray(job.location) ? job.location.join(', ') : job.location || 'Campus'
+              const depts = Array.isArray(job.dept) ? job.dept.join(', ') : job.dept || 'ALL'
+
+              return (
+                <article
+                  key={job._id}
+                  className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 hover:border-slate-700 transition-colors"
+                >
+                  <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-lg font-semibold text-white">
+                          {job.company?.name || 'Campus Recruiter'}
+                        </h3>
+                        <span className="text-slate-500" aria-hidden="true">/</span>
+                        <span className="text-sm font-medium text-teal-300">{job.role}</span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-slate-400">
+                        <span className="inline-flex items-center gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-slate-500" />
+                          {locations}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                          {job.date ? new Date(job.date).toLocaleDateString() : 'TBD'}
+                        </span>
+                        <span>Offer: {job.offerType}</span>
+                        <span>Depts: {depts}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-4 shrink-0">
+                      <div className="text-right">
+                        <div className="text-sm font-semibold font-mono tabular-nums text-white">
+                          {job.ctc ? `${job.ctc} LPA` : 'CTC Undisclosed'}
+                        </div>
+                        <div className="text-xs font-mono tabular-nums text-slate-400">
+                          Min CGPA {job.minCgpa ?? 0} · Batch {job.minGradYear ?? 'Any'}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isApplied || applyingId === job._id}
+                        onClick={() => handleApply(job)}
+                        className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-2 ${
+                          isApplied
+                            ? 'bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 cursor-default'
+                            : 'bg-teal-500 hover:bg-teal-400 text-slate-950 disabled:opacity-60'
+                        }`}
+                      >
+                        {applyingId === job._id ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Applying</span>
+                          </>
+                        ) : isApplied ? (
+                          <>
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>Applied</span>
+                          </>
+                        ) : (
+                          <span>Apply Now</span>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {job.description && (
+                    <p className="mt-3 text-sm text-slate-300 leading-relaxed line-clamp-3">
+                      {job.description}
+                    </p>
+                  )}
+
+                  {Array.isArray(job.rounds) && job.rounds.length > 0 && (
+                    <div className="mt-3 pt-3 border-t border-slate-800/80 text-xs text-slate-400">
+                      <span className="font-medium text-slate-300">Selection rounds: </span>
+                      {job.rounds.join(' -> ')}
+                    </div>
+                  )}
+                </article>
+              )
+            })}
+
+            {hasMore && nextCursor && (
+              <div className="pt-2 flex justify-center">
+                <button
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={() => fetchJobs({ cursorValue: nextCursor, append: true })}
+                  className="px-5 py-2.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-sm font-medium text-slate-100 inline-flex items-center gap-2 disabled:opacity-60"
+                >
+                  {loadingMore && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>Load More Openings</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </WorkspaceShell>
   )
 }
-
-export default JobListingPage

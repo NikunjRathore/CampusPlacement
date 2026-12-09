@@ -1,6 +1,8 @@
-const express = require('express');
-const router = express.Router();
-const protect = require('../middleware/authMiddleware');
+const express = require('express')
+const router = express.Router()
+const protect = require('../middleware/authMiddleware')
+const { validate, objectIdSchema, z } = require('../middleware/validateMiddleware')
+const { ALL_STATUSES } = require('../services/applicationFsm')
 const {
   getUserApplications,
   getApplication,
@@ -8,31 +10,34 @@ const {
   updateApplication,
   deleteApplication,
   getApplicationStats,
-  getAllApplicationsCount
-} = require('../controllers/applicationTrackerController');
+  getAllApplicationsCount,
+} = require('../controllers/applicationTrackerController')
 
-// All routes require authentication
-router.use(protect);
+const createApplicationSchema = z.object({
+  job_id: objectIdSchema,
+})
 
-// GET all user's applications
-router.get('/', getUserApplications);
+const updateApplicationSchema = z.object({
+  status: z.enum(ALL_STATUSES).optional(),
+  current_round: z.coerce.number().int().min(0).max(20).optional(),
+  expected_version: z.coerce.number().int().min(1).optional(),
+  reason: z.string().trim().max(300).optional(),
+  notes: z.string().trim().max(1000).optional(),
+})
 
-// GET all application's count
-router.get('/all', getAllApplicationsCount);
+const idParamSchema = z.object({
+  id: objectIdSchema,
+})
 
-// GET application stats
-router.get('/stats', getApplicationStats);
+router.use(protect)
 
-// CREATE new application
-router.post('/', createApplication);
+router.get('/', getUserApplications)
+router.get('/all', getAllApplicationsCount)
+router.get('/stats', getApplicationStats)
+router.post('/', validate({ body: createApplicationSchema }), createApplication)
+router.get('/:id', validate({ params: idParamSchema }), getApplication)
+router.put('/:id', validate({ params: idParamSchema, body: updateApplicationSchema }), updateApplication)
+router.delete('/:id', validate({ params: idParamSchema }), deleteApplication)
 
-// GET single application
-router.get('/:id', getApplication);
+module.exports = router
 
-// UPDATE application
-router.put('/:id', updateApplication);
-
-// DELETE application
-router.delete('/:id', deleteApplication);
-
-module.exports = router;

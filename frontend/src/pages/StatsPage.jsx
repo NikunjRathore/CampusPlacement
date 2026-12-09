@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getLatestStats } from '../api/statsApi'
 
 export default function StatsPage() {

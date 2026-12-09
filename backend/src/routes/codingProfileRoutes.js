@@ -1,22 +1,27 @@
-const express = require('express');
-const router = express.Router();
-const protect = require('../middleware/authMiddleware');
+const express = require('express')
+const router = express.Router()
+const protect = require('../middleware/authMiddleware')
+const { syncRateLimiter } = require('../middleware/rateLimitMiddleware')
+const { validate, z } = require('../middleware/validateMiddleware')
 const {
   getCodingProfile,
   updateCodingProfile,
-  deleteCodingProfile
-} = require('../controllers/codingProfileController');
+  syncCodingProfiles,
+  deleteCodingProfile,
+} = require('../controllers/codingProfileController')
 
-// All routes require authentication
-router.use(protect);
+const syncSchema = z.object({
+  githubUsername: z.string().trim().max(40).optional(),
+  leetcodeUsername: z.string().trim().max(40).optional(),
+  forceRefresh: z.boolean().optional().default(false),
+})
 
-// GET user's coding profile
-router.get('/', getCodingProfile);
+router.use(protect)
 
-// CREATE/UPDATE coding profile
-router.post('/', updateCodingProfile);
+router.get('/', getCodingProfile)
+router.post('/', updateCodingProfile)
+router.post('/sync', syncRateLimiter, validate({ body: syncSchema }), syncCodingProfiles)
+router.delete('/', deleteCodingProfile)
 
-// DELETE coding profile
-router.delete('/', deleteCodingProfile);
+module.exports = router
 
-module.exports = router;

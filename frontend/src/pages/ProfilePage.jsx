@@ -20,7 +20,8 @@ function ProfilePage() {
 
   // Sync form data whenever the user prop changes
   useEffect(() => {
-    if (user) {
+    if (!user) return undefined
+    const timer = setTimeout(() => {
       setFormData({
         name: user.name || '',
         email: user.email || '',
@@ -30,7 +31,8 @@ function ProfilePage() {
         gradYear: user.gradYear || '',
         bio: user.bio || '',
       })
-    }
+    }, 0)
+    return () => clearTimeout(timer)
   }, [user])
 
   const handleChange = (e) => {
@@ -43,7 +45,7 @@ function ProfilePage() {
     setMessage('')
 
     try {
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/users/profile`, {
+      const response = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/users/profile`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -55,14 +57,14 @@ function ProfilePage() {
         }),
       })
 
-      const data = await response.json()
+      const data = await response.json().catch(() => ({}))
       if (response.ok) {
         updateProfileState(data.user)
         setMessage('Profile updated successfully!')
       } else {
         setMessage(data.message || 'Failed to update profile')
       }
-    } catch (err) {
+    } catch {
       setMessage('An error occurred. Please try again.')
     } finally {
       setLoading(false)

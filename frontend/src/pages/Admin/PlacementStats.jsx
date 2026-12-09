@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import { useCallback, useState, useEffect } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { createStats, getAllStats, deleteStats } from '../../api/statsApi'
 
@@ -17,11 +17,11 @@ export default function PlacementStats() {
     average_package: '',
     median_package: '',
   })
-  const [companyStats, setCompanyStats] = useState([{ company: '', students_hired: '', packages_offered: '' }])
   const [roleStats, setRoleStats] = useState([{ role: '', count: '', avg_package: '' }])
   const [error, setError] = useState(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null)
 
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
       setLoading(true)
       const data = await getAllStats(token)
@@ -31,21 +31,17 @@ export default function PlacementStats() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [token])
 
   useEffect(() => {
-    load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    const timer = setTimeout(() => {
+      void load()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [load])
 
   const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value })
-  }
-
-  const handleCompanyChange = (idx, field, val) => {
-    const updated = [...companyStats]
-    updated[idx][field] = val
-    setCompanyStats(updated)
   }
 
   const handleRoleChange = (idx, field, val) => {
@@ -54,22 +50,19 @@ export default function PlacementStats() {
     setRoleStats(updated)
   }
 
-  const addCompanyRow = () => setCompanyStats([...companyStats, { company: '', students_hired: '', packages_offered: '' }])
-  const removeCompanyRow = (idx) => setCompanyStats(companyStats.filter((_, i) => i !== idx))
   const addRoleRow = () => setRoleStats([...roleStats, { role: '', count: '', avg_package: '' }])
   const removeRoleRow = (idx) => setRoleStats(roleStats.filter((_, i) => i !== idx))
 
   const handleDeleteStats = async (id) => {
-    if (window.confirm('Are you sure you want to delete this stats record?')) {
-      try {
-        setError(null)
-        await deleteStats(id, token)
-        setSuccess(true)
-        setTimeout(() => setSuccess(false), 3000)
-        await load()
-      } catch (err) {
-        setError(err.message || 'Failed to delete stats')
-      }
+    try {
+      setError(null)
+      await deleteStats(id, token)
+      setConfirmDeleteId(null)
+      setSuccess(true)
+      setTimeout(() => setSuccess(false), 3000)
+      await load()
+    } catch (err) {
+      setError(err.message || 'Failed to delete stats')
     }
   }
 
@@ -114,7 +107,6 @@ export default function PlacementStats() {
       await createStats(payload, token)
       setSuccess(true)
       setForm({ year: '', total_students: '', placed_students: '', highest_package: '', lowest_package: '', average_package: '', median_package: '' })
-      setCompanyStats([{ company: '', students_hired: '', packages_offered: '' }])
       setRoleStats([{ role: '', count: '', avg_package: '' }])
       setTimeout(() => setSuccess(false), 3000)
       await load()
@@ -297,12 +289,32 @@ export default function PlacementStats() {
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {stats.map((s) => (
                 <div key={s._id} className="bg-slate-900/50 border border-slate-700 rounded-lg p-6 hover:border-teal-500/50 transition relative">
-                  <button
-                    onClick={() => handleDeleteStats(s._id)}
-                    className="absolute top-2 right-2 bg-red-600/20 hover:bg-red-600/40 border border-red-600/50 text-red-400 px-2 py-1 rounded text-xs font-medium transition"
-                  >
-                    Delete
-                  </button>
+                  {confirmDeleteId === s._id ? (
+                    <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteStats(s._id)}
+                        className="bg-red-600 hover:bg-red-500 text-white px-2 py-1 rounded text-xs font-medium transition"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="bg-slate-700 hover:bg-slate-600 text-slate-200 px-2 py-1 rounded text-xs font-medium transition"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(s._id)}
+                      className="absolute top-2 right-2 bg-red-600/20 hover:bg-red-600/40 border border-red-600/50 text-red-400 px-2 py-1 rounded text-xs font-medium transition"
+                    >
+                      Delete
+                    </button>
+                  )}
                   <div className="text-sm text-slate-400 mb-2">Year</div>
                   <div className="text-3xl font-bold text-teal-400 mb-4">{s.year}</div>
                   <div className="space-y-2 text-sm">

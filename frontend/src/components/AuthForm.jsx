@@ -21,10 +21,41 @@ function AuthForm({ mode, onSubmit }) {
   async function handleSubmit(event) {
     event.preventDefault()
     setMessage({ type: '', text: '' })
+
+    const trimmedName = formData.name.trim()
+    const trimmedEmail = formData.email.trim().toLowerCase()
+
+    if (!isLogin && !trimmedName) {
+      setMessage({ type: 'error', text: 'Full name is required.' })
+      return
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setMessage({
+        type: 'error',
+        text: 'Please enter a valid email address (e.g., you@example.com).',
+      })
+      return
+    }
+
+    if (!isLogin && formData.password.length < 6) {
+      setMessage({ type: 'error', text: 'Password must be at least 6 characters.' })
+      return
+    }
+
+    if (isLogin && !formData.password) {
+      setMessage({ type: 'error', text: 'Password is required.' })
+      return
+    }
+
     setSubmitting(true)
 
     try {
-      await onSubmit(formData)
+      const payload = isLogin
+        ? { email: trimmedEmail, password: formData.password }
+        : { name: trimmedName, email: trimmedEmail, password: formData.password }
+
+      await onSubmit(payload)
       setMessage({ 
         type: 'success', 
         text: isLogin ? 'Login successful! Redirecting...' : 'Account created successfully! Redirecting to login...' 
@@ -68,10 +99,10 @@ function AuthForm({ mode, onSubmit }) {
 
       <TextInput
         label="Password"
-        minLength={6}
+        minLength={isLogin ? 1 : 6}
         name="password"
         onChange={updateField}
-        placeholder="At least 6 characters"
+        placeholder={isLogin ? 'Enter your password' : 'At least 6 characters'}
         required
         type="password"
         value={formData.password}
@@ -92,13 +123,13 @@ function AuthForm({ mode, onSubmit }) {
         disabled={submitting}
         className="group relative h-12 rounded-lg bg-linear-to-r from-teal-600 to-teal-700 px-5 text-base font-semibold text-white shadow-lg shadow-teal-600/25 transition duration-200 hover:shadow-xl hover:shadow-teal-600/40 disabled:cursor-not-allowed disabled:from-slate-400 disabled:to-slate-400 disabled:shadow-none"
       >
-        <span className={submitting ? 'opacity-0' : 'opacity-100'}>
-          {isLogin ? 'Sign In' : 'Create Account'}
-        </span>
-        {submitting && (
-          <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-          </span>
-        )}
+        {submitting
+          ? isLogin
+            ? 'Signing in...'
+            : 'Creating account...'
+          : isLogin
+            ? 'Sign In'
+            : 'Create Account'}
       </button>
     </form>
   )

@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import axios from 'axios';
-import { useNavigate } from 'react-router-dom';
+import { useState } from 'react'
+import axios from 'axios'
+import { useNavigate } from 'react-router-dom'
+import { useAuth } from '../../context/AuthContext'
 
 const inputClass =
   'rounded-lg border border-slate-700/70 bg-slate-950/60 p-3 text-white outline-none transition placeholder:text-slate-500 focus:border-teal-400 focus:ring-2 focus:ring-teal-500/30';
@@ -8,6 +9,7 @@ const labelClass = 'text-sm font-semibold text-slate-300';
 
 const AddCompany = () => {
   const navigate = useNavigate();
+  const { token } = useAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
@@ -46,7 +48,11 @@ const AddCompany = () => {
         return
       }
 
-      await axios.post(`${import.meta.env.VITE_API_URL}/company/add_company`, formData)
+      await axios.post(`${import.meta.env.VITE_API_URL}/company/add_company`, formData, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      })
       setSuccess(true)
       setFormData({
         name: '',

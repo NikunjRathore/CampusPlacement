@@ -1,202 +1,244 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext'
+import { useCallback, useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import axios from 'axios'
-import { getUserApplications } from '../api/applicationApi';
+import { ArrowRight } from 'lucide-react'
+import { useAuth } from '../context/AuthContext'
+import WorkspaceShell from '../components/WorkspaceShell'
+
+const API_URL = import.meta.env.VITE_API_URL || '/api'
 
 function DashboardPage() {
   const navigate = useNavigate()
-  const { user, logout } = useAuth()
-  const [notifications, setNotifications] = useState([]);
-  const [applications, setApplications] = useState([]);
-  const [notificationsLoading, setNotificationsLoading] = useState(true);
-  const [applicaionsLoading, setApplicationsLoading] = useState(true);
-  const [notificationsError, setNotificationsError] = useState(null);
-  const [applicationsError, setApplicationsError] = useState(null);
-  const {token} = useAuth();
+  const { user, token } = useAuth()
+  const [notifications, setNotifications] = useState([])
+  const [appStats, setAppStats] = useState({
+    total_applications: 0,
+    in_progress_count: 0,
+    selected_count: 0,
+    rejected_count: 0,
+  })
+  const [readinessScore, setReadinessScore] = useState(user?.placement_readiness_score ?? 0)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const loadDashboard = useCallback(async () => {
+    if (!token) return
+    setLoading(true)
+    setError('')
+    const headers = { Authorization: `Bearer ${token}` }
+
+    const [notifRes, statsRes, readinessRes] = await Promise.allSettled([
+      axios.get(`${API_URL}/notifications/feed`, { headers }),
+      axios.get(`${API_URL}/applications/stats`, { headers }),
+      axios.get(`${API_URL}/readiness/score`, { headers }),
+    ])
+
+    if (notifRes.status === 'fulfilled' && Array.isArray(notifRes.value.data)) {
+      setNotifications(notifRes.value.data)
+    } else {
+      setError('Could not load latest placement notifications.')
+    }
+
+    if (statsRes.status === 'fulfilled' && statsRes.value.data) {
+      setAppStats(statsRes.value.data)
+    }
+
+    if (readinessRes.status === 'fulfilled' && typeof readinessRes.value.data?.total_score === 'number') {
+      setReadinessScore(readinessRes.value.data.total_score)
+    }
+
+    setLoading(false)
+  }, [token])
 
   useEffect(() => {
-    const fetchNotifications = async () => {
-      try {
-        setNotificationsLoading(true);
-        const response = await axios.get(`${import.meta.env.VITE_API_URL}/notifications`);
-        setNotifications(response.data);
-      } catch (err) {
-        console.error('Error fetching notifications:', err);
-        setNotificationsError('Failed to load notifications.');
-      } finally {
-        setNotificationsLoading(false);
-      }
-    };
-    fetchNotifications();
-    const fetchApplicationData= async ()=>{
-       try {
-          setApplicationsLoading(true);
-          const response = await axios.get(`${import.meta.env.VITE_API_URL}/applications`,{
-    headers: {
-      Authorization: `Bearer ${token}`
+    const timer = setTimeout(() => {
+      void loadDashboard()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [loadDashboard])
+
+  const handleLiveEvent = useCallback((eventType, payload) => {
+    setNotifications((prev) => {
+      const id = payload._id || payload.eventId
+      if (prev.some((n) => (n._id || n.eventId) === id)) return prev
+      return [
+        {
+          _id: id,
+          title: payload.title || 'Placement Update',
+          message: payload.message,
+          type: payload.type || 'info',
+          createdAt: payload.sentAt || new Date().toISOString(),
+        },
+        ...prev,
+      ]
+    })
+
+    if (eventType === 'application:updated') {
+      loadDashboard()
     }
-  });
-          setApplications(response.data);
-        } catch (err) {
-          console.error('Error fetching application:', err);
-          setApplicationsError('Failed to loed applications.')
-        } finally{
-          setApplicationsLoading(false);
-        }
-    }
-    fetchApplicationData();
-  
-  }, []); // Empty dependency array means it runs once on mount
+  }, [loadDashboard])
 
-  const handleLogout = () => {
-    logout()
-  } 
+  const kpis = [
+    { label: 'Readiness Score', value: `${readinessScore}/100`, tone: 'text-teal-400' },
+    { label: 'Applications', value: appStats.total_applications ?? 0, tone: 'text-white' },
+    { label: 'Active Rounds', value: appStats.in_progress_count ?? 0, tone: 'text-amber-400' },
+    { label: 'Offers Selected', value: appStats.selected_count ?? 0, tone: 'text-emerald-400' },
+  ]
 
-const interviewCount = applications.filter(app =>
- app.current_round>=0
-).length;
-
-const offerCount = applications.filter(app =>
-  app.status === "selected").length;
+  const shortcuts = [
+    {
+      title: 'Browse Eligible Drives',
+      desc: 'Filter openings server-side by CGPA, branch, and graduation year.',
+      path: '/user/jobs',
+    },
+    {
+      title: 'Resume ATS Lab',
+      desc: 'Run queued Gemini evaluation with instant keyword match and version diffs.',
+      path: '/user/resume',
+    },
+    {
+      title: 'Application Pipeline',
+      desc: 'Track round transitions with FSM validation and full audit history.',
+      path: '/user/applications',
+    },
+    {
+      title: 'Coding Profile Sync',
+      desc: 'Auto-sync GitHub repositories and LeetCode problem counts with TTL caching.',
+      path: '/user/coding-profile',
+    },
+    {
+      title: 'Interview Prep',
+      desc: 'Log DSA topic progress and read peer interview experiences.',
+      path: '/user/interview-prep',
+    },
+    {
+      title: 'Mock Interviews',
+      desc: 'Record peer/self mock sessions, scores, and actionable feedback.',
+      path: '/user/mock-interview',
+    },
+  ]
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-linear-to-br from-slate-900 via-slate-800 to-slate-900 text-slate-950">
-      {/* Decorative elements */}
-      <div className="absolute left-0 top-0 h-96 w-96 rounded-full bg-teal-500/10 blur-3xl" />
-      <div className="absolute right-0 top-1/2 h-80 w-80 rounded-full bg-indigo-500/10 blur-3xl" />
-      <div className="absolute bottom-0 left-1/2 h-96 w-96 rounded-full bg-teal-500/10 blur-3xl" />
+    <WorkspaceShell
+      title="Dashboard"
+      subtitle="Placement readiness, active drives, and live updates"
+      onLiveEvent={handleLiveEvent}
+      actions={
+        <button
+          type="button"
+          onClick={() => navigate('/user/jobs')}
+          className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-xs font-semibold text-white transition-colors whitespace-nowrap"
+        >
+          Browse Drives
+        </button>
+      }
+    >
+      <section className="mb-8">
+        <div className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-slate-800/80">
+          <div>
+            <p className="text-xs font-medium text-teal-400">
+              {user?.department || 'Department not set'} · Class of {user?.gradYear || '—'} · CGPA{' '}
+              <span className="font-mono tabular-nums">{user?.cgpa ?? '—'}</span>
+            </p>
+            <h1 className="mt-1 text-2xl sm:text-3xl font-bold text-white tracking-tight">
+              Welcome back, {user?.name || 'Student'}
+            </h1>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/user/profile')}
+            className="text-xs font-medium text-slate-300 hover:text-teal-300 transition-colors"
+          >
+            Update academic profile →
+          </button>
+        </div>
 
-      <div className="relative z-10">
-        {/* Header */}
-        <header className="border-b border-slate-700/50 bg-slate-900/50 px-5 py-6 backdrop-blur-sm sm:px-8">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4">
-            <div>
-              <p className="text-sm font-semibold uppercase tracking-[0.18em] text-teal-400">
-                CampusPlacement
-              </p>
-              <h1 className="mt-2 text-4xl font-bold text-white">Dashboard</h1>
-            </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="group relative inline-flex items-center gap-2 rounded-lg bg-linear-to-r from-red-600 to-red-700 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-red-600/20 transition duration-200 hover:shadow-xl hover:shadow-red-600/40 active:scale-95"
+        {/* KPI Strip */}
+        <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {kpis.map((item) => (
+            <div
+              key={item.label}
+              className="rounded-xl border border-slate-800 bg-slate-900/70 p-5"
             >
-              Logout
-            </button>
-          </div>
-        </header>
-
-        {/* Main content */}
-        <div className="mx-auto max-w-6xl px-5 py-8 sm:px-8">
-          <div className="grid gap-6 lg:grid-cols-3">
-            {/* Welcome card */}
-            <div className="lg:col-span-2">
-              <div className="group rounded-2xl border border-slate-700/50 bg-linear-to-br from-slate-800/50 to-slate-900/50 p-8 shadow-xl shadow-slate-900/50 backdrop-blur transition duration-300 hover:border-teal-500/50 hover:shadow-teal-500/10">
-                <div className="flex items-start gap-4">
-                  <div className="flex h-16 w-16 items-center justify-center rounded-xl bg-linear-to-br from-teal-400 to-teal-600 text-2xl font-bold text-white shadow-lg shadow-teal-600/30">
-                    {user?.name?.charAt(0)?.toUpperCase() || 'U'}
-                  </div>
-                  <div className="flex-1">
-                    <p className="text-sm font-semibold uppercase tracking-[0.12em] text-slate-400">Welcome back</p>
-                    <h2 className="mt-2 text-3xl font-bold text-white">{user?.name || 'User'}</h2>
-                    <p className="mt-3 text-slate-300">{user?.email || 'No email'}</p>
-                  </div>
-                </div>
-              </div>
+              <p className="text-xs font-medium text-slate-400">{item.label}</p>
+              <p className={`mt-2 text-2xl sm:text-3xl font-bold font-mono tabular-nums ${item.tone}`}>
+                {loading ? '—' : item.value}
+              </p>
             </div>
+          ))}
+        </div>
+      </section>
 
-            {/* Status card */}
-            <div className="rounded-2xl border border-slate-700/50 bg-linear-to-br from-slate-800/50 to-slate-900/50 p-8 shadow-xl shadow-slate-900/50 backdrop-blur transition duration-300 hover:border-emerald-500/50 hover:shadow-emerald-500/10">
-              <div className="flex flex-col items-center text-center">
-                <div className="mb-4 inline-flex items-center gap-2 rounded-full bg-emerald-500/20 px-3 py-1">
-                  <div className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="text-sm font-semibold text-emerald-300">Active</span>
-                </div>
-                <p className="text-sm font-semibold uppercase tracking-[0.12em] text-slate-400">Account Status</p>
-                <p className="mt-3 text-3xl font-bold text-emerald-400">All Set</p>
-              </div>
-            </div>
+      <div className="grid gap-8 lg:grid-cols-3">
+        {/* Live Notifications Feed */}
+        <section className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 p-6">
+          <div className="flex items-center justify-between pb-4 border-b border-slate-800">
+            <h2 className="text-base font-semibold text-white">Placement Feed</h2>
+            <span className="text-xs text-slate-400">Live stream connected</span>
           </div>
 
-          {/* Quick stats */}
-          <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {[
-              { label: 'Profile Completion', value: '100%', icon: '📋', color: 'from-blue-400 to-blue-600' },
-              { label: 'Applications', value: applications.length, icon: '📬', color: 'from-purple-400 to-purple-600' },
-              { label: 'Interviews',value: interviewCount, icon: '🎤', color: 'from-pink-400 to-pink-600' },
-              { label: 'Offers', value: offerCount, icon: '🎉', color: 'from-orange-400 to-orange-600' },
-            ].map((stat, idx) => (
-              <div
-                key={idx}
-                className="group rounded-xl border border-slate-700/50 bg-linear-to-br from-slate-800/50 to-slate-900/50 p-4 shadow-lg shadow-slate-900/30 backdrop-blur transition duration-300 hover:border-slate-600/50 hover:shadow-slate-900/50"
-              >
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{stat.label}</p>
-                    <p className="mt-2 text-2xl font-bold text-white">{stat.value}</p>
-                  </div>
-                  <div className="text-3xl opacity-70 group-hover:scale-110 transition duration-200">{stat.icon}</div>
-                </div>
-              </div>
-            ))}
-          </div>
+          {error && (
+            <p className="mt-4 text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+              {error}
+            </p>
+          )}
 
-          {/* Notification Panel */}
-            <div className='w-full rounded-2xl border border-slate-700/50 bg-linear-to-br from-slate-800/50 to-slate-900/50 p-8 shadow-xl shadow-slate-900/50 backdrop-blur mt-5'>
-              <h3 className="text-lg font-bold text-white mb-4">Notifications</h3>
-              {notificationsLoading ? (
-                <div className="flex justify-center items-center h-24">
-                  <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-teal-500"></div>
-                </div>
-              ) : notificationsError ? (
-                <p className="text-red-400 text-center">{notificationsError}</p>
-              ) : notifications.length > 0 ? (
-                <ul className="space-y-3">
-                  {notifications.map((notification) => (
-                    <li key={notification._id} className="bg-slate-700/30 p-3 rounded-lg flex items-center justify-between">
-                      <p className="text-slate-200 text-sm">{notification.message}</p>
-                      {notification.date && (
-                        <span className="text-xs text-slate-400">
-                          {new Date(notification.date).toLocaleDateString()}
-                        </span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-slate-400 text-center">No new notifications.</p>
-              )}
-            </div>
-          {/* Info section */}
-          <div className="mt-8 rounded-2xl border border-slate-700/50 bg-linear-to-br from-slate-800/50 to-slate-900/50 p-8 shadow-xl shadow-slate-900/50 backdrop-blur">
-            <h3 className="text-lg font-bold text-white">Quick Links</h3>
-            <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {[
-                { title: 'Profile', desc: 'Edit your profile', path: '/user/profile' },
-                { title: 'Jobs', desc: 'Browse available jobs', path: '/user/jobs' },
-                { title: 'Applications', desc: 'Track your applications', path: '/user/applications' },
-                { title: 'Coding Profile', desc: 'Add coding platform profiles', path: '/user/coding-profile' },
-                { title: 'Resume', desc: 'Upload and analyze resume', path: '/user/resume' },
-                { title: 'Readiness', desc: 'Placement readiness and suggestions', path: '/user/readiness' },
-                { title: 'Company Targets', desc: 'View & add target companies', path: '/user/company-targeting' },
-                  { title: 'Interview Prep', desc: 'DSA & interview experience', path: '/user/interview-prep' },
-                  { title: 'Placement Stats', desc: 'View placement statistics', path: '/user/stats' },
-                { title: 'Mock interview', desc: 'Check your current preparation with a mock interview', path: '/user/mock-interview' }
-              ].map((item, idx) => (
-                <div
-                  key={idx}
-                  onClick={() => item.path && navigate(item.path)}
-                  className={`rounded-lg border border-slate-700/30 bg-slate-900/30 p-4 ${item.path ? 'cursor-pointer hover:border-teal-500/50 transition' : ''}`}>
-                  <p className="font-semibold text-teal-400">{item.title}</p>
-                  <p className="mt-1 text-sm text-slate-300">{item.desc}</p>
-                </div>
+          {loading ? (
+            <div className="mt-4 space-y-3">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-14 rounded-lg bg-slate-800/50 animate-pulse" />
               ))}
             </div>
+          ) : notifications.length === 0 ? (
+            <div className="py-10 text-center">
+              <p className="text-sm text-slate-400">No placement announcements yet.</p>
+              <p className="text-xs text-slate-500 mt-1">
+                Eligible campus drives and application updates will appear here in real time.
+              </p>
+            </div>
+          ) : (
+            <ul className="mt-4 divide-y divide-slate-800/80">
+              {notifications.slice(0, 8).map((n) => (
+                <li key={n._id} className="py-3.5 flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-100">{n.title || 'Announcement'}</p>
+                    <p className="text-xs text-slate-400 mt-1 leading-relaxed">{n.message}</p>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums text-slate-500 shrink-0">
+                    {n.createdAt ? new Date(n.createdAt).toLocaleDateString() : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Quick Actions */}
+        <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-6">
+          <h2 className="text-base font-semibold text-white pb-4 border-b border-slate-800">
+            Workspace Tools
+          </h2>
+          <div className="mt-4 divide-y divide-slate-800/80">
+            {shortcuts.map((item) => (
+              <button
+                key={item.path}
+                type="button"
+                onClick={() => navigate(item.path)}
+                className="w-full py-3.5 text-left flex items-start justify-between gap-3 group"
+              >
+                <div>
+                  <p className="text-sm font-semibold text-slate-200 group-hover:text-teal-300 transition-colors">
+                    {item.title}
+                  </p>
+                  <p className="text-xs text-slate-400 mt-0.5">{item.desc}</p>
+                </div>
+                <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-teal-300 mt-0.5 shrink-0 transition-colors" />
+              </button>
+            ))}
           </div>
-        </div>
+        </section>
       </div>
-    </main>
+    </WorkspaceShell>
   )
 }
 

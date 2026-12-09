@@ -43,13 +43,18 @@ async function computeReadinessScore(user) {
   }
 
   // 2. CODING PROFILE SCORE (0-25)
-  if (user.coding_profile) {
-    breakdown.coding_profile.score = Math.min(25, user.coding_profile.overall_score * 0.25);
+  const codingProfile =
+    user.coding_profile || (await CodingProfile.findOne({ user: user._id }).lean())
+  if (codingProfile && typeof codingProfile.overall_score === 'number') {
+    breakdown.coding_profile.score = Math.min(25, codingProfile.overall_score * 0.25)
   }
 
   // 3. RESUME SCORE (0-25)
-  if (user.resume) {
-    breakdown.resume.score = Math.min(25, user.resume.ats_score * 0.25);
+  const latestResume =
+    user.resume || (await Resume.findOne({ user: user._id }).sort({ version: -1, createdAt: -1 }).lean())
+  const resumeScoreVal = latestResume?.score ?? latestResume?.ats_score
+  if (typeof resumeScoreVal === 'number') {
+    breakdown.resume.score = Math.min(25, resumeScoreVal * 0.25)
   }
 
   // 4. APPLICATIONS PROGRESS (0-20)

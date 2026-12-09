@@ -1,29 +1,54 @@
 const User = require('../models/User')
 const { verifyToken } = require('../services/tokenService')
 
-async function protect(req, res, next) {
+function extractBearerToken(req, allowQuery = false) {
   const header = req.headers.authorization || ''
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null
-
-  if (!token) {
-    return res.status(401).json({ message: 'Not authorized' })
+  if (header.startsWith('Bearer ')) {
+    return header.slice(7).trim()
   }
-
-  const payload = verifyToken(token)
-
-  if (!payload?.id) {
-    return res.status(401).json({ message: 'Invalid token' })
+  if (allowQuery && typeof req.query?.token === 'string' && req.query.token.trim()) {
+    return req.query.token.trim()
   }
-
-  const user = await User.findById(payload.id)
-
-  if (!user) {
-    return res.status(401).json({ message: 'User not found' })
-  }
-
-  req.user = user
-
-  return next()
+  return null
 }
 
+async function authenticate(req, res, next, { allowQuery = false } = {}) {
+  try {
+    const token = extractBearerToken(req, allowQuery)
+
+    if (!token) {
+      return res.status(401).json({ message: 'Not authorized' })
+    }
+
+    const payload = verifyToken(token)
+
+    if (!payload?.id) {
+      return res.status(401).json({ message: 'Invalid or expired token' })
+    }
+
+    const user = await User.findById(payload.id)
+
+    if (!user) {
+      return res.status(401).json({ message: 'User not found' })
+    }
+
+    req.user = user
+    return next()
+  } catch (err) {
+    return next(err)
+  }
+}
+
+function protect(req, res, next) {
+  return authenticate(req, res, next, { allowQuery: false })
+}
+
+function protectSse(req, res, next) {
+  return authenticate(req, res, next, { allowQuery: true })
+}
+
+protect.protect = protect
+protect.protectSse = protectSse
+
 module.exports = protect
+

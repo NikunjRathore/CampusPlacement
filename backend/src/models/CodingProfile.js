@@ -1,48 +1,75 @@
-const mongoose = require('mongoose');
+const mongoose = require('mongoose')
 
-const codingProfileSchema = new mongoose.Schema({
-  user: {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: 'User',
-    required: true,
-    unique: true
+const platformSyncMetaSchema = new mongoose.Schema(
+  {
+    last_synced_at: Date,
+    expires_at: Date,
+    source: {
+      type: String,
+      enum: ['live', 'cache', 'manual', 'fallback'],
+      default: 'manual',
+    },
+    status: {
+      type: String,
+      enum: ['ok', 'cached', 'error', 'idle'],
+      default: 'idle',
+    },
+    error: String,
   },
-  leetcode: {
-    username: String,
-    rating: Number,
-    problems_solved: Number,
-    easy: Number,
-    medium: Number,
-    hard: Number,
-    profile_url: String
-  },
-  hackerrank: {
-    username: String,
-    rating: Number,
-    badges: [String],
-    profile_url: String
-  },
-  codechef: {
-    username: String,
-    rating: Number,
-    problems_solved: Number,
-    contests: Number,
-    profile_url: String
-  },
-  github: {
-    username: String,
-    repositories: Number,
-    followers: Number,
-    profile_url: String
-  },
-  overall_score: {
-    type: Number,
-    default: 0  // 0-100 based on all profiles
-  },
-  last_updated: {
-    type: Date,
-    default: Date.now
-  }
-}, { timestamps: true });
+  { _id: false },
+)
 
-module.exports = mongoose.model('CodingProfile', codingProfileSchema);
+const codingProfileSchema = new mongoose.Schema(
+  {
+    user: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      unique: true,
+    },
+    leetcode: {
+      username: String,
+      rating: Number,
+      problems_solved: Number,
+      easy: Number,
+      medium: Number,
+      hard: Number,
+      profile_url: String,
+    },
+    hackerrank: {
+      username: String,
+      rating: Number,
+      badges: [String],
+      profile_url: String,
+    },
+    codechef: {
+      username: String,
+      rating: Number,
+      problems_solved: Number,
+      contests: Number,
+      profile_url: String,
+    },
+    github: {
+      username: String,
+      repositories: Number,
+      followers: Number,
+      profile_url: String,
+    },
+    sync_metadata: {
+      github: { type: platformSyncMetaSchema, default: () => ({}) },
+      leetcode: { type: platformSyncMetaSchema, default: () => ({}) },
+    },
+    overall_score: {
+      type: Number,
+      default: 0,
+    },
+    last_updated: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { timestamps: true },
+)
+
+module.exports = mongoose.model('CodingProfile', codingProfileSchema)
+

@@ -1,57 +1,43 @@
-import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { useContext } from 'react';
-import { AuthContext } from '../context/AuthContext';
+import { useContext, useEffect, useState } from 'react'
+import axios from 'axios'
+import { AuthContext } from '../context/AuthContext'
+
+const API_URL = import.meta.env.VITE_API_URL || '/api'
 
 const PlacementReadinessPage = () => {
-  const { user, token } = useContext(AuthContext);
-  const [readiness, setReadiness] = useState(null);
-  const [progress, setProgress] = useState(null);
-  const [resumeAnalysis, setResumeAnalysis] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  const API_URL = import.meta.env.VITE_API_URL;
+  const { token } = useContext(AuthContext)
+  const [readiness, setReadiness] = useState(null)
+  const [progress, setProgress] = useState(null)
+  const [resumeAnalysis, setResumeAnalysis] = useState(null)
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    const fetchAll = async ()=>{
-      try{
-        await Promise.all([fetchReadinessData(),fetchResumeAnalysis()])
-      }finally{
-        setLoading(false);
+    if (!token) return undefined
+    let active = true
+
+    const fetchAll = async () => {
+      try {
+        const headers = { Authorization: `Bearer ${token}` }
+        const [readinessRes, progressRes, analysisRes] = await Promise.allSettled([
+          axios.get(`${API_URL}/readiness/score`, { headers }),
+          axios.get(`${API_URL}/readiness/progress`, { headers }),
+          axios.get(`${API_URL}/resume/analysis`, { headers }),
+        ])
+
+        if (!active) return
+        if (readinessRes.status === 'fulfilled') setReadiness(readinessRes.value.data)
+        if (progressRes.status === 'fulfilled') setProgress(progressRes.value.data)
+        if (analysisRes.status === 'fulfilled') setResumeAnalysis(analysisRes.value.data)
+      } finally {
+        if (active) setLoading(false)
       }
     }
-    fetchAll();
-  }, []);
 
-  const fetchReadinessData = async () => {
-    try {
-      const [readinessRes,progressRes] = await Promise.all([
-        axios.get(`${API_URL}/readiness/score`, {
-          headers: { Authorization: `Bearer ${token}` }
-        }),
-        axios.get(`${API_URL}/readiness/progress`, {
-          headers: { Authorization: `Bearer ${token}` }
-        })
-      ]);
-
-      setReadiness(readinessRes.data);
-      setProgress(progressRes.data);
-    } catch (error) {
-      console.error('Error fetching readiness data:', error);
+    fetchAll()
+    return () => {
+      active = false
     }
-  };
-  const fetchResumeAnalysis = async () => {
-    try {
-      const analysis = await 
-        axios.get(`${API_URL}/resume/analysis`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-
-      setResumeAnalysis(analysis.data);
-    } catch (error) {
-      console.error('Error fetching readiness data:', error);
-    }
-  };
+  }, [token])
 
   const getScoreGrade = (score) => {
     if (score >= 80) return { grade: 'A+', color: 'text-emerald-400', bg: 'bg-emerald-500/20' };

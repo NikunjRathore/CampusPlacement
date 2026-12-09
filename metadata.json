@@ -1,0 +1,8 @@
+{
+  "name": "CampusPlacement",
+  "description": "Full-stack campus placement management platform for application tracking, ATS resume analysis, coding profiles, readiness scoring, and placement analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
