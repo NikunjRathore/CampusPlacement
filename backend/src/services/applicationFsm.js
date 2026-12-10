@@ -30,21 +30,29 @@ function checkJobEligibility(user, job) {
   }
 
   if (typeof job.minCgpa === 'number' && job.minCgpa > 0) {
-    if (typeof user.cgpa === 'number' && user.cgpa < job.minCgpa) {
+    if (typeof user.cgpa !== 'number' || Number.isNaN(user.cgpa)) {
+      reasons.push(`Minimum CGPA required is ${job.minCgpa} (CGPA not set in profile)`)
+    } else if (user.cgpa < job.minCgpa) {
       reasons.push(`Minimum CGPA required is ${job.minCgpa} (your CGPA: ${user.cgpa})`)
     }
   }
 
-  if (Array.isArray(job.dept) && job.dept.length > 0 && user.department) {
+  if (Array.isArray(job.dept) && job.dept.length > 0) {
     const allowedDepts = job.dept.map((d) => String(d).trim().toUpperCase())
-    const userDept = String(user.department).trim().toUpperCase()
-    if (!allowedDepts.includes('ALL') && !allowedDepts.includes(userDept)) {
-      reasons.push(`Open to ${job.dept.join(', ')} (your department: ${user.department})`)
+    if (!allowedDepts.includes('ALL')) {
+      const userDept = user.department ? String(user.department).trim().toUpperCase() : ''
+      if (!userDept) {
+        reasons.push(`Open to ${job.dept.join(', ')} (department not set in profile)`)
+      } else if (!allowedDepts.includes(userDept)) {
+        reasons.push(`Open to ${job.dept.join(', ')} (your department: ${user.department})`)
+      }
     }
   }
 
   if (typeof job.minGradYear === 'number' && job.minGradYear > 0) {
-    if (typeof user.gradYear === 'number' && user.gradYear < job.minGradYear) {
+    if (typeof user.gradYear !== 'number' || Number.isNaN(user.gradYear)) {
+      reasons.push(`Requires graduation year ${job.minGradYear}+ (graduation year not set in profile)`)
+    } else if (user.gradYear < job.minGradYear) {
       reasons.push(`Requires graduation year ${job.minGradYear}+ (yours: ${user.gradYear})`)
     }
   }

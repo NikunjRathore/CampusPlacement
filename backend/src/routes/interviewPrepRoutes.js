@@ -4,6 +4,7 @@ const protect = require('../middleware/authMiddleware')
 const { validate, objectIdSchema, z } = require('../middleware/validateMiddleware')
 const {
   getPrepOverview,
+  syncDsaFromCodingProfile,
   upsertDsaTopic,
   deleteDsaTopic,
   addMockInterview,
@@ -47,6 +48,7 @@ const experienceSchema = z.object({
 router.use(protect)
 
 router.get('/', getPrepOverview)
+router.post('/sync-dsa', syncDsaFromCodingProfile)
 router.put('/dsa', validate({ body: dsaTopicSchema }), upsertDsaTopic)
 router.delete('/dsa/:topicId', validate({ params: z.object({ topicId: objectIdSchema }) }), deleteDsaTopic)
 router.post('/mocks', validate({ body: mockInterviewSchema }), addMockInterview)

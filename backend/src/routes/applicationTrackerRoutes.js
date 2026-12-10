@@ -2,6 +2,7 @@ const express = require('express')
 const router = express.Router()
 const protect = require('../middleware/authMiddleware')
 const { validate, objectIdSchema, z } = require('../middleware/validateMiddleware')
+const { requireEligibleProfileForJob } = require('../middleware/applicationEligibilityMiddleware')
 const { ALL_STATUSES } = require('../services/applicationFsm')
 const {
   getUserApplications,
@@ -34,7 +35,12 @@ router.use(protect)
 router.get('/', getUserApplications)
 router.get('/all', getAllApplicationsCount)
 router.get('/stats', getApplicationStats)
-router.post('/', validate({ body: createApplicationSchema }), createApplication)
+router.post(
+  '/',
+  validate({ body: createApplicationSchema }),
+  requireEligibleProfileForJob,
+  createApplication,
+)
 router.get('/:id', validate({ params: idParamSchema }), getApplication)
 router.put('/:id', validate({ params: idParamSchema, body: updateApplicationSchema }), updateApplication)
 router.delete('/:id', validate({ params: idParamSchema }), deleteApplication)

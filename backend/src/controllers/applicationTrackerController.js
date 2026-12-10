@@ -4,7 +4,6 @@ const Notification = require('../models/Notification')
 const {
   canTransition,
   getAllowedTransitions,
-  checkJobEligibility,
 } = require('../services/applicationFsm')
 const { realtimeBus } = require('../services/realtimeBus')
 
@@ -56,26 +55,15 @@ exports.getApplication = async (req, res, next) => {
   }
 }
 
-// CREATE new application (idempotent via unique index + server-side eligibility enforcement)
+// CREATE new application (profile completion + eligibility verified by requireEligibleProfileForJob middleware)
 exports.createApplication = async (req, res, next) => {
   try {
     const { job_id } = req.body
     const userId = req.user._id
 
-    const job = await Jobs.findById(job_id).populate('company')
+    const job = req.targetJob || (await Jobs.findById(job_id).populate('company'))
     if (!job) {
       return res.status(404).json({ message: 'Job not found' })
-    }
-
-    // Enforce academic eligibility on the server so frontend filters cannot be bypassed
-    if (req.user.role !== 'admin') {
-      const eligibility = checkJobEligibility(req.user, job)
-      if (!eligibility.eligible) {
-        return res.status(403).json({
-          message: `You do not meet the eligibility criteria: ${eligibility.reasons.join('; ')}`,
-          reasons: eligibility.reasons,
-        })
-      }
     }
 
     const defaultRounds = ['Online Test', 'Technical Round', 'HR Round']

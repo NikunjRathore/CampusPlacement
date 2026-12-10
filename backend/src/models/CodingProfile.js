@@ -35,6 +35,17 @@ const codingProfileSchema = new mongoose.Schema(
       medium: Number,
       hard: Number,
       profile_url: String,
+      topic_breakdown: [
+        {
+          topic: String,
+          problems_solved: Number,
+          category: {
+            type: String,
+            enum: ['fundamental', 'intermediate', 'advanced'],
+            default: 'fundamental',
+          },
+        },
+      ],
     },
     hackerrank: {
       username: String,

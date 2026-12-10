@@ -91,6 +91,20 @@ async function fetchLeetCodeProfile(rawUsername) {
             count
           }
         }
+        tagProblemCounts {
+          advanced {
+            tagName
+            problemsSolved
+          }
+          intermediate {
+            tagName
+            problemsSolved
+          }
+          fundamental {
+            tagName
+            problemsSolved
+          }
+        }
       }
       userContestRanking(username: $username) {
         rating
@@ -125,6 +139,28 @@ async function fetchLeetCodeProfile(rawUsername) {
     }
   }
 
+  const tagCounts = matched.tagProblemCounts || {}
+  const topicMap = new Map()
+  for (const category of ['fundamental', 'intermediate', 'advanced']) {
+    const entries = Array.isArray(tagCounts[category]) ? tagCounts[category] : []
+    for (const entry of entries) {
+      const name = typeof entry?.tagName === 'string' ? entry.tagName.trim() : ''
+      const solved = Number(entry?.problemsSolved) || 0
+      if (!name || solved <= 0) continue
+      const existing = topicMap.get(name)
+      if (!existing || solved > existing.problems_solved) {
+        topicMap.set(name, {
+          topic: name,
+          problems_solved: solved,
+          category,
+        })
+      }
+    }
+  }
+  const topic_breakdown = [...topicMap.values()].sort(
+    (a, b) => b.problems_solved - a.problems_solved,
+  )
+
   const contestRating = Math.round(Number(payload?.data?.userContestRanking?.rating) || 0)
 
   return {
@@ -135,6 +171,7 @@ async function fetchLeetCodeProfile(rawUsername) {
     hard: counts.Hard || 0,
     rating: contestRating,
     profile_url: `https://leetcode.com/u/${encodeURIComponent(username)}/`,
+    topic_breakdown,
   }
 }
 

@@ -132,10 +132,13 @@ function ProfilePage() {
                 className="bg-slate-900 border border-slate-700 rounded-lg p-3 outline-none focus:ring-2 focus:ring-teal-500 transition"
               >
                 <option value="">Select Department</option>
-                <option value="CSE">Computer Science</option>
-                <option value="ECE">Electronics</option>
-                <option value="MECH">Mechanical</option>
-                <option value="EE">Electrical</option>
+                <option value="CSE">Computer Science (CSE)</option>
+                <option value="IT">Information Technology (IT)</option>
+                <option value="ECE">Electronics (ECE)</option>
+                <option value="EEE">Electrical &amp; Electronics (EEE)</option>
+                <option value="EE">Electrical (EE)</option>
+                <option value="MECH">Mechanical (MECH)</option>
+                <option value="CIVIL">Civil (CIVIL)</option>
               </select>
             </div>
             <div className="flex flex-col gap-2">

@@ -264,7 +264,13 @@ class AtsQueueService {
       job.updatedAt = new Date().toISOString()
       this.emitUpdate(task.jobId)
 
-      const aiResult = await evaluateResumeWithGemini(task.resumeText, task.jobDescription)
+      const aiResult = await evaluateResumeWithGemini(task.resumeText, task.jobDescription, {
+        onStatus: (statusMessage) => {
+          job.message = statusMessage
+          job.updatedAt = new Date().toISOString()
+          this.emitUpdate(task.jobId)
+        },
+      })
 
       job.stage = 'saving'
       job.message = 'Saving versioned ATS analysis & updating readiness score...'

@@ -171,6 +171,8 @@ const ResumeUploadPage = () => {
 
       const snapshot = res.data
       setActiveJob(snapshot)
+      setFile(null)
+      if (fileInputRef.current) fileInputRef.current.value = ''
 
       if (snapshot.status === 'completed') {
         setSubmitting(false)
@@ -182,9 +184,6 @@ const ResumeUploadPage = () => {
     } catch (err) {
       setSubmitting(false)
       setError(err.response?.data?.message || 'Error uploading resume')
-    } finally {
-      setFile(null)
-      if (fileInputRef.current) fileInputRef.current.value = ''
     }
   }
 

@@ -1,24 +1,39 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BookOpen, Loader2, MessageSquare, Plus, Search, Trash2 } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import {
+  BookOpen,
+  Code2,
+  ExternalLink,
+  Loader2,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+} from 'lucide-react'
 import WorkspaceShell from '../components/WorkspaceShell'
 import { useAuth } from '../context/AuthContext'
 
 const API_URL = import.meta.env.VITE_API_URL || '/api'
 
+const CATEGORY_LABELS = {
+  all: 'All Tiers',
+  fundamental: 'Fundamental',
+  intermediate: 'Intermediate',
+  advanced: 'Advanced',
+}
+
 export default function InterviewPrepPage() {
   const { token } = useAuth()
   const [activeTab, setActiveTab] = useState('dsa')
   const [loading, setLoading] = useState(true)
+  const [syncingDsa, setSyncingDsa] = useState(false)
   const [error, setError] = useState('')
   const [prep, setPrep] = useState(null)
 
-  // DSA form state
-  const [topicName, setTopicName] = useState('')
-  const [easyCount, setEasyCount] = useState('5')
-  const [mediumCount, setMediumCount] = useState('5')
-  const [hardCount, setHardCount] = useState('2')
-  const [proficiency, setProficiency] = useState('intermediate')
-  const [savingDsa, setSavingDsa] = useState(false)
+  // Auto-synced DSA topic filter state
+  const [topicCategory, setTopicCategory] = useState('all')
+  const [topicSearch, setTopicSearch] = useState('')
 
   // Experience form + filter state
   const [expSearch, setExpSearch] = useState('')
@@ -55,52 +70,25 @@ export default function InterviewPrepPage() {
     return () => clearTimeout(timer)
   }, [loadPrep])
 
-  const handleUpsertDsa = async (e) => {
-    e.preventDefault()
-    if (!topicName.trim()) return
-    setSavingDsa(true)
+  const handleSyncDsaFromProfile = async () => {
+    if (!token) return
+    setSyncingDsa(true)
     setError('')
     try {
-      const easy = Number(easyCount) || 0
-      const medium = Number(mediumCount) || 0
-      const hard = Number(hardCount) || 0
-      const res = await fetch(`${API_URL}/interview-prep/dsa`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          topic: topicName.trim(),
-          easy_count: easy,
-          medium_count: medium,
-          hard_count: hard,
-          problems_solved: easy + medium + hard,
-          proficiency,
-        }),
+      const res = await fetch(`${API_URL}/interview-prep/sync-dsa`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.message || 'Failed to save DSA topic')
-      setTopicName('')
-      await loadPrep()
+      if (!res.ok) throw new Error(data.message || 'Failed to sync DSA topics from LeetCode')
+      setPrep((prev) => ({
+        ...(prev || {}),
+        coding_profile_dsa: data.coding_profile_dsa,
+      }))
     } catch (err) {
       setError(err.message)
     } finally {
-      setSavingDsa(false)
-    }
-  }
-
-  const handleDeleteDsa = async (topicId) => {
-    setError('')
-    try {
-      const res = await fetch(`${API_URL}/interview-prep/dsa/${topicId}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      if (!res.ok) throw new Error('Failed to remove topic')
-      await loadPrep()
-    } catch (err) {
-      setError(err.message)
+      setSyncingDsa(false)
     }
   }
 
@@ -161,7 +149,29 @@ export default function InterviewPrepPage() {
     }
   }
 
-  const dsaTopics = prep?.dsa_topics || []
+  const codingDsa = prep?.coding_profile_dsa || {
+    leetcode_username: null,
+    profile_url: null,
+    total_solved: 0,
+    easy: 0,
+    medium: 0,
+    hard: 0,
+    last_synced_at: null,
+    topics: [],
+  }
+
+  const syncedTopics = Array.isArray(codingDsa.topics) ? codingDsa.topics : []
+  const maxTopicSolved = syncedTopics.length
+    ? Math.max(...syncedTopics.map((t) => t.problems_solved || 0), 1)
+    : 1
+
+  const filteredTopics = syncedTopics.filter((item) => {
+    const matchesCategory = topicCategory === 'all' || item.category === topicCategory
+    const q = topicSearch.trim().toLowerCase()
+    const matchesQuery = !q || item.topic?.toLowerCase().includes(q)
+    return matchesCategory && matchesQuery
+  })
+
   const communityExperiences = (prep?.community_experiences || []).filter((item) => {
     const matchesDiff = !expDifficulty || item.difficulty === expDifficulty
     const q = expSearch.trim().toLowerCase()
@@ -176,7 +186,7 @@ export default function InterviewPrepPage() {
   return (
     <WorkspaceShell
       title="Interview Prep"
-      subtitle="Track DSA topic mastery and share real campus interview experiences"
+      subtitle="Auto-extracted LeetCode DSA topic breakdown and community campus interview experiences"
     >
       <div className="space-y-6">
         {/* Summary & Tab Bar */}
@@ -192,7 +202,7 @@ export default function InterviewPrepPage() {
               }`}
             >
               <BookOpen className="w-4 h-4" />
-              <span>DSA Topics ({dsaTopics.length})</span>
+              <span>DSA Breakdown ({syncedTopics.length})</span>
             </button>
             <button
               type="button"
@@ -209,7 +219,7 @@ export default function InterviewPrepPage() {
           </div>
 
           <div className="text-xs text-slate-400 font-mono tabular-nums">
-            Total Problems Logged: <strong className="text-white">{prep?.total_problems_solved ?? 0}</strong>
+            LeetCode Solved: <strong className="text-white">{codingDsa.total_solved ?? 0}</strong>
           </div>
         </div>
 
@@ -223,107 +233,188 @@ export default function InterviewPrepPage() {
           <div className="h-48 rounded-xl border border-slate-800 bg-slate-900/50 animate-pulse" />
         ) : activeTab === 'dsa' ? (
           <div className="space-y-6">
-            <form
-              onSubmit={handleUpsertDsa}
-              className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-4"
-            >
-              <h2 className="text-sm font-semibold text-white">Log or Update DSA Topic</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
-                <input
-                  type="text"
-                  required
-                  value={topicName}
-                  onChange={(e) => setTopicName(e.target.value)}
-                  placeholder="Topic (e.g., Dynamic Programming)"
-                  className="sm:col-span-2 px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-100"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  value={easyCount}
-                  onChange={(e) => setEasyCount(e.target.value)}
-                  placeholder="Easy"
-                  aria-label="Easy count"
-                  className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-100 font-mono"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  value={mediumCount}
-                  onChange={(e) => setMediumCount(e.target.value)}
-                  placeholder="Medium"
-                  aria-label="Medium count"
-                  className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-100 font-mono"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  value={hardCount}
-                  onChange={(e) => setHardCount(e.target.value)}
-                  placeholder="Hard"
-                  aria-label="Hard count"
-                  className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-100 font-mono"
-                />
-                <select
-                  value={proficiency}
-                  onChange={(e) => setProficiency(e.target.value)}
-                  aria-label="Proficiency level"
-                  className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-100"
-                >
-                  <option value="beginner">Beginner</option>
-                  <option value="intermediate">Intermediate</option>
-                  <option value="advanced">Advanced</option>
-                </select>
+            {/* Auto-Synced Coding Profile Header */}
+            <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <Code2 className="w-5 h-5 text-amber-400 mt-0.5 shrink-0" />
+                  <div>
+                    <h2 className="text-base font-semibold text-white">
+                      Auto-Extracted DSA Topics
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      {codingDsa.leetcode_username ? (
+                        <>
+                          Synced from LeetCode profile{' '}
+                          <span className="font-mono text-slate-200">{codingDsa.leetcode_username}</span>
+                          {codingDsa.last_synced_at
+                            ? ` · Last updated ${new Date(codingDsa.last_synced_at).toLocaleString()}`
+                            : ''}
+                        </>
+                      ) : (
+                        'Connect your LeetCode handle in Coding Profile to automatically populate DSA topics and solved counts.'
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {codingDsa.profile_url && (
+                    <a
+                      href={codingDsa.profile_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3 py-2 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5"
+                    >
+                      <span>LeetCode</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                  {codingDsa.leetcode_username ? (
+                    <button
+                      type="button"
+                      disabled={syncingDsa}
+                      onClick={handleSyncDsaFromProfile}
+                      className="px-3.5 py-2 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                    >
+                      {syncingDsa ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      <span>{syncingDsa ? 'Syncing...' : 'Refresh Topics'}</span>
+                    </button>
+                  ) : (
+                    <Link
+                      to="/user/coding-profile"
+                      className="px-3.5 py-2 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <span>Link Coding Profile</span>
+                    </Link>
+                  )}
+                </div>
               </div>
-              <div className="flex justify-end">
+
+              {codingDsa.leetcode_username && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-800/80">
+                  <div className="rounded-lg bg-slate-950 border border-slate-800 p-3">
+                    <p className="text-[11px] text-slate-400">Total Solved</p>
+                    <p className="mt-1 text-lg font-bold font-mono tabular-nums text-white">
+                      {codingDsa.total_solved}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-slate-950 border border-slate-800 p-3">
+                    <p className="text-[11px] text-emerald-400">Easy</p>
+                    <p className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-100">
+                      {codingDsa.easy}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-slate-950 border border-slate-800 p-3">
+                    <p className="text-[11px] text-amber-400">Medium</p>
+                    <p className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-100">
+                      {codingDsa.medium}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-slate-950 border border-slate-800 p-3">
+                    <p className="text-[11px] text-rose-400">Hard</p>
+                    <p className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-100">
+                      {codingDsa.hard}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* Filter Strip when topics exist */}
+            {syncedTopics.length > 0 && (
+              <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={topicSearch}
+                    onChange={(e) => setTopicSearch(e.target.value)}
+                    placeholder="Filter synced DSA topics (e.g., Dynamic Programming, Array, Tree)..."
+                    className="w-full pl-9 pr-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm text-slate-100"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setTopicCategory(key)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                        topicCategory === key
+                          ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
+                          : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Topics Grid or Empty State */}
+            {!codingDsa.leetcode_username ? (
+              <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-10 text-center space-y-3">
+                <Code2 className="w-8 h-8 text-slate-600 mx-auto" />
+                <h3 className="text-sm font-semibold text-white">No Coding Profile Linked Yet</h3>
+                <p className="text-xs text-slate-400 max-w-md mx-auto">
+                  Instead of manually typing DSA topics, link your LeetCode username once in Coding Profile and we will automatically pull your solved count for every topic.
+                </p>
+                <div className="pt-1">
+                  <Link
+                    to="/user/coding-profile"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-semibold"
+                  >
+                    <span>Go to Coding Profile</span>
+                  </Link>
+                </div>
+              </div>
+            ) : syncedTopics.length === 0 ? (
+              <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-10 text-center space-y-3">
+                <p className="text-sm text-slate-300">
+                  LeetCode account <span className="font-mono text-white">{codingDsa.leetcode_username}</span> is linked, but topic breakdown has not been fetched yet.
+                </p>
                 <button
-                  type="submit"
-                  disabled={savingDsa}
-                  className="px-4 py-2 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                  type="button"
+                  disabled={syncingDsa}
+                  onClick={handleSyncDsaFromProfile}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-semibold disabled:opacity-60"
                 >
-                  {savingDsa ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                  <span>Save Topic Progress</span>
+                  {syncingDsa ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                  <span>Fetch Topic Breakdown from LeetCode</span>
                 </button>
               </div>
-            </form>
-
-            {dsaTopics.length === 0 ? (
-              <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
-                No DSA topics logged yet. Add your first topic above to start persisting your progress.
+            ) : filteredTopics.length === 0 ? (
+              <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
+                No synced DSA topics match your current filter.
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {dsaTopics.map((topic) => {
-                  const pct = Math.min(100, Math.round(((topic.problems_solved || 0) / 50) * 100))
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredTopics.map((topic) => {
+                  const solved = topic.problems_solved || 0
+                  const pct = Math.max(6, Math.round((solved / maxTopicSolved) * 100))
                   return (
                     <div
-                      key={topic._id}
-                      className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-3"
+                      key={`${topic.category}-${topic.topic}`}
+                      className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2.5"
                     >
                       <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <h3 className="text-base font-semibold text-white">{topic.topic}</h3>
-                          <p className="text-xs text-slate-400 capitalize">{topic.proficiency}</p>
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-semibold text-white truncate">{topic.topic}</h3>
+                          <p className="text-[11px] text-slate-400 capitalize">{topic.category}</p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteDsa(topic._id)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-rose-300"
-                          aria-label={`Remove ${topic.topic}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-
-                      <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
-                        <div className="h-full bg-teal-400" style={{ width: `${pct}%` }} />
-                      </div>
-
-                      <div className="flex items-center justify-between text-xs font-mono tabular-nums text-slate-300">
-                        <span>Total: {topic.problems_solved}</span>
-                        <span>
-                          E:{topic.easy_count ?? 0} · M:{topic.medium_count ?? 0} · H:{topic.hard_count ?? 0}
+                        <span className="text-sm font-bold font-mono tabular-nums text-teal-300 shrink-0">
+                          {solved}
                         </span>
+                      </div>
+
+                      <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                        <div className="h-full bg-teal-400" style={{ width: `${pct}%` }} />
                       </div>
                     </div>
                   )

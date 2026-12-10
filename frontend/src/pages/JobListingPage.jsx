@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Briefcase, Calendar, CheckCircle2, Filter, Loader2, MapPin, Search, ShieldAlert } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Briefcase, Calendar, CheckCircle2, Filter, Loader2, MapPin, Search, ShieldAlert, UserCheck } from 'lucide-react'
 import WorkspaceShell from '../components/WorkspaceShell'
 import { useAuth } from '../context/AuthContext'
 
@@ -8,8 +9,43 @@ const API_URL = import.meta.env.VITE_API_URL || '/api'
 const DEPARTMENTS = ['', 'CSE', 'IT', 'ECE', 'EEE', 'MECH', 'CIVIL']
 const OFFER_TYPES = ['', 'Full Time', 'Internship', 'Intern + PPO', 'FTE']
 
+function getMissingProfileFields(user) {
+  if (!user || user.role === 'admin') return []
+  const missing = []
+  if (!user.name || !String(user.name).trim()) missing.push('Full Name')
+  if (!user.department || !String(user.department).trim()) missing.push('Department')
+  if (typeof user.cgpa !== 'number' || Number.isNaN(user.cgpa)) missing.push('CGPA')
+  if (typeof user.gradYear !== 'number' || Number.isNaN(user.gradYear)) missing.push('Graduation Year')
+  return missing
+}
+
+function getJobIneligibilityReasons(user, job) {
+  if (!user || user.role === 'admin' || !job) return []
+  const reasons = []
+  if (typeof job.minCgpa === 'number' && job.minCgpa > 0) {
+    if (typeof user.cgpa !== 'number' || user.cgpa < job.minCgpa) {
+      reasons.push(`Min CGPA ${job.minCgpa} required`)
+    }
+  }
+  if (Array.isArray(job.dept) && job.dept.length > 0) {
+    const allowed = job.dept.map((d) => String(d).trim().toUpperCase())
+    const userDept = user.department ? String(user.department).trim().toUpperCase() : ''
+    if (!allowed.includes('ALL') && (!userDept || !allowed.includes(userDept))) {
+      reasons.push(`Restricted to ${job.dept.join(', ')}`)
+    }
+  }
+  if (typeof job.minGradYear === 'number' && job.minGradYear > 0) {
+    if (typeof user.gradYear !== 'number' || user.gradYear < job.minGradYear) {
+      reasons.push(`Batch ${job.minGradYear}+ required`)
+    }
+  }
+  return reasons
+}
+
 export default function JobListingPage() {
   const { user, token } = useAuth()
+  const missingProfileFields = getMissingProfileFields(user)
+  const isProfileIncomplete = missingProfileFields.length > 0
 
   const [jobs, setJobs] = useState([])
   const [totalCount, setTotalCount] = useState(0)
@@ -171,6 +207,26 @@ export default function JobListingPage() {
       onLiveEvent={handleLiveEvent}
     >
       <div className="space-y-6">
+        {isProfileIncomplete && (
+          <div className="rounded-xl border border-amber-700/60 bg-amber-950/40 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-sm text-amber-200">
+              <UserCheck className="w-4 h-4 mt-0.5 shrink-0 text-amber-300" />
+              <div>
+                <p className="font-semibold text-amber-100">Complete your profile to apply for drives</p>
+                <p className="text-xs text-amber-200/80 mt-0.5">
+                  Missing required details: {missingProfileFields.join(', ')}. Applications are verified against your profile before submission.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/user/profile"
+              className="px-3.5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-semibold whitespace-nowrap text-center transition-colors"
+            >
+              Complete Profile
+            </Link>
+          </div>
+        )}
+
         {/* Filter Bar */}
         <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
@@ -303,6 +359,8 @@ export default function JobListingPage() {
               const isApplied = appliedJobIds.has(String(job._id))
               const locations = Array.isArray(job.location) ? job.location.join(', ') : job.location || 'Campus'
               const depts = Array.isArray(job.dept) ? job.dept.join(', ') : job.dept || 'ALL'
+              const ineligibilityReasons = isProfileIncomplete ? [] : getJobIneligibilityReasons(user, job)
+              const isIneligible = !isProfileIncomplete && ineligibilityReasons.length > 0
 
               return (
                 <article
@@ -343,32 +401,56 @@ export default function JobListingPage() {
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        disabled={isApplied || applyingId === job._id}
-                        onClick={() => handleApply(job)}
-                        className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-2 ${
-                          isApplied
-                            ? 'bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 cursor-default'
-                            : 'bg-teal-500 hover:bg-teal-400 text-slate-950 disabled:opacity-60'
-                        }`}
-                      >
-                        {applyingId === job._id ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                            <span>Applying</span>
-                          </>
-                        ) : isApplied ? (
-                          <>
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>Applied</span>
-                          </>
-                        ) : (
-                          <span>Apply Now</span>
-                        )}
-                      </button>
+                      {isProfileIncomplete && !isApplied ? (
+                        <Link
+                          to="/user/profile"
+                          className="px-4 py-2 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-2 border border-amber-600/60 bg-amber-950/40 text-amber-200 hover:bg-amber-900/50"
+                        >
+                          <UserCheck className="w-4 h-4" />
+                          <span>Complete Profile</span>
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isApplied || isIneligible || applyingId === job._id}
+                          onClick={() => handleApply(job)}
+                          title={isIneligible ? ineligibilityReasons.join('; ') : undefined}
+                          className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-2 ${
+                            isApplied
+                              ? 'bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 cursor-default'
+                              : isIneligible
+                                ? 'bg-slate-800 border border-slate-700 text-slate-400 cursor-not-allowed'
+                                : 'bg-teal-500 hover:bg-teal-400 text-slate-950 disabled:opacity-60'
+                          }`}
+                        >
+                          {applyingId === job._id ? (
+                            <>
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                              <span>Applying</span>
+                            </>
+                          ) : isApplied ? (
+                            <>
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>Applied</span>
+                            </>
+                          ) : isIneligible ? (
+                            <>
+                              <ShieldAlert className="w-4 h-4" />
+                              <span>Not Eligible</span>
+                            </>
+                          ) : (
+                            <span>Apply Now</span>
+                          )}
+                        </button>
+                      )}
                     </div>
                   </div>
+
+                  {isIneligible && !isApplied && (
+                    <p className="mt-2.5 text-xs text-rose-300/90">
+                      Not eligible: {ineligibilityReasons.join(' · ')}
+                    </p>
+                  )}
 
                   {job.description && (
                     <p className="mt-3 text-sm text-slate-300 leading-relaxed line-clamp-3">

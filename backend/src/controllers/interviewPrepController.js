@@ -1,5 +1,25 @@
+const CodingProfile = require('../models/CodingProfile')
 const InterviewPrep = require('../models/InterviewPrep')
 const User = require('../models/User')
+const { fetchLeetCodeProfile } = require('../services/profileSyncService')
+
+function buildCodingProfileDsa(codingProfile) {
+  const lc = codingProfile?.leetcode || {}
+  const topics = Array.isArray(lc.topic_breakdown)
+    ? [...lc.topic_breakdown].sort((a, b) => (b.problems_solved || 0) - (a.problems_solved || 0))
+    : []
+
+  return {
+    leetcode_username: lc.username || null,
+    profile_url: lc.profile_url || null,
+    total_solved: lc.problems_solved || 0,
+    easy: lc.easy || 0,
+    medium: lc.medium || 0,
+    hard: lc.hard || 0,
+    last_synced_at: codingProfile?.sync_metadata?.leetcode?.last_synced_at || null,
+    topics,
+  }
+}
 
 async function getOrCreatePrep(userId) {
   let doc = await InterviewPrep.findOne({ user: userId })
@@ -31,17 +51,19 @@ function recomputeSummary(doc) {
   doc.last_prep_date = new Date()
 }
 
-// GET current user's interview prep + recent community interview experiences
+// GET current user's interview prep + auto-extracted LeetCode DSA topics + community experiences
 exports.getPrepOverview = async (req, res, next) => {
   try {
-    const prep = await getOrCreatePrep(req.user._id)
-
-    const communityDocs = await InterviewPrep.find({
-      'interview_experiences.0': { $exists: true },
-    })
-      .populate('user', 'name department gradYear')
-      .select('user interview_experiences')
-      .lean()
+    const [prep, codingProfile, communityDocs] = await Promise.all([
+      getOrCreatePrep(req.user._id),
+      CodingProfile.findOne({ user: req.user._id }).lean(),
+      InterviewPrep.find({
+        'interview_experiences.0': { $exists: true },
+      })
+        .populate('user', 'name department gradYear')
+        .select('user interview_experiences')
+        .lean(),
+    ])
 
     const community_experiences = communityDocs
       .flatMap((d) =>
@@ -56,10 +78,51 @@ exports.getPrepOverview = async (req, res, next) => {
 
     return res.json({
       ...prep.toObject(),
+      coding_profile_dsa: buildCodingProfileDsa(codingProfile),
       community_experiences,
     })
   } catch (err) {
     return next(err)
+  }
+}
+
+// POST refresh DSA topic breakdown directly from user's linked LeetCode coding profile
+exports.syncDsaFromCodingProfile = async (req, res, next) => {
+  try {
+    const codingProfile = await CodingProfile.findOne({ user: req.user._id })
+    const lcUsername = (codingProfile?.leetcode?.username || '').trim()
+
+    if (!lcUsername) {
+      return res.status(400).json({
+        message: 'Link your LeetCode username in Coding Profile first to auto-extract DSA topics.',
+      })
+    }
+
+    const syncedLc = await fetchLeetCodeProfile(lcUsername)
+    const now = new Date()
+    const ttlMs = (Number(process.env.PROFILE_SYNC_TTL_HOURS) || 6) * 60 * 60 * 1000
+
+    codingProfile.leetcode = syncedLc
+    codingProfile.sync_metadata = {
+      ...(codingProfile.sync_metadata?.toObject?.() || codingProfile.sync_metadata || {}),
+      leetcode: {
+        last_synced_at: now,
+        expires_at: new Date(now.getTime() + ttlMs),
+        source: 'live',
+        status: 'ok',
+        error: null,
+      },
+    }
+    codingProfile.last_updated = now
+    await codingProfile.save()
+
+    return res.json({
+      coding_profile_dsa: buildCodingProfileDsa(codingProfile),
+    })
+  } catch (err) {
+    return res.status(502).json({
+      message: err.message || 'Unable to sync DSA topics from LeetCode right now.',
+    })
   }
 }
 

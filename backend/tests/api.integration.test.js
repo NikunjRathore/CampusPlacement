@@ -423,12 +423,26 @@ describe('CampusPlacement Backend Engineering Integration Suite', () => {
         rounds: ['OA', 'Technical', 'Final'],
       })
 
+      // Incomplete profile must be blocked by requireEligibleProfileForJob middleware before applying
+      const incompleteReg = await request(app)
+        .post('/api/auth/register')
+        .send({ name: 'Incomplete', email: 'incomplete@campus.edu', password: 'Password123!' })
+      assert.equal(incompleteReg.status, 201)
+      const incompleteRes = await request(app)
+        .post('/api/applications')
+        .set('Authorization', `Bearer ${incompleteReg.body.token}`)
+        .send({ job_id: String(job._id) })
+      assert.equal(incompleteRes.status, 403)
+      assert.equal(incompleteRes.body.code, 'PROFILE_INCOMPLETE')
+      assert.ok(Array.isArray(incompleteRes.body.missingFields) && incompleteRes.body.missingFields.length >= 3)
+
       // Server-side eligibility enforcement
       const blockedRes = await request(app)
         .post('/api/applications')
         .set('Authorization', `Bearer ${ineligibleStudent.token}`)
         .send({ job_id: String(job._id) })
       assert.equal(blockedRes.status, 403)
+      assert.equal(blockedRes.body.code, 'INELIGIBLE')
       assert.ok(blockedRes.body.reasons.length >= 2)
 
       // Concurrent duplicate apply -> atomic unique index ensures exactly one 201 and one 409
@@ -537,6 +551,11 @@ describe('CampusPlacement Backend Engineering Integration Suite', () => {
                       { difficulty: 'Hard', count: 30 },
                     ],
                   },
+                  tagProblemCounts: {
+                    fundamental: [{ tagName: 'Array', problemsSolved: 64 }],
+                    intermediate: [{ tagName: 'Tree', problemsSolved: 31 }],
+                    advanced: [{ tagName: 'Dynamic Programming', problemsSolved: 22 }],
+                  },
                 },
                 userContestRanking: { rating: 1780 },
               },
@@ -546,7 +565,7 @@ describe('CampusPlacement Backend Engineering Integration Suite', () => {
         throw new Error(`Unexpected URL ${url}`)
       })
 
-      // First sync -> live fetch for both platforms
+      // First sync -> live fetch for both platforms including LeetCode DSA topics
       const sync1 = await request(app)
         .post('/api/coding-profile/sync')
         .set('Authorization', `Bearer ${token}`)
@@ -557,8 +576,19 @@ describe('CampusPlacement Backend Engineering Integration Suite', () => {
       assert.equal(sync1.body.syncResults.leetcode.source, 'live')
       assert.equal(sync1.body.profile.github.repositories, 18)
       assert.equal(sync1.body.profile.leetcode.problems_solved, 240)
+      assert.equal(sync1.body.profile.leetcode.topic_breakdown.length, 3)
+      assert.equal(sync1.body.profile.leetcode.topic_breakdown[0].topic, 'Array')
       assert.ok(sync1.body.profile.overall_score > 50)
       assert.equal(outboundCalls, 2)
+
+      // Interview Prep overview automatically exposes the synced LeetCode DSA breakdown
+      const prepRes = await request(app)
+        .get('/api/interview-prep')
+        .set('Authorization', `Bearer ${token}`)
+      assert.equal(prepRes.status, 200)
+      assert.equal(prepRes.body.coding_profile_dsa.leetcode_username, 'devcoder')
+      assert.equal(prepRes.body.coding_profile_dsa.topics.length, 3)
+      assert.equal(prepRes.body.coding_profile_dsa.topics[0].problems_solved, 64)
 
       // Second sync within 6h TTL -> cache hit with ZERO outbound calls
       const sync2 = await request(app)
