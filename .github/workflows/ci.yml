@@ -17,10 +17,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install workspace dependencies
         run: npm install
+
+      - name: Lint frontend
+        run: npm run lint
 
       - name: Build frontend bundle
         run: npm run build
